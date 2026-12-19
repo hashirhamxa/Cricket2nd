@@ -105,7 +105,7 @@ class SettingsFragment : Fragment() {
 //            openDeveloperPage()
 //        }
         view.findViewById<View>(R.id.btn_about).setOnClickListener {
-            openUrl("https://www.thebicodes.com/")
+            openUrl("https://thebisports.com")
         }
     }
 

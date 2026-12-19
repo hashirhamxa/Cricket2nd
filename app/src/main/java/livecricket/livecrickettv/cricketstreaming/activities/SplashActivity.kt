@@ -4,23 +4,28 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import livecricket.livecrickettv.cricketstreaming.ads.AdsHelper
 import livecricket.livecrickettv.cricketstreaming.ads.AppOpenManager
 import livecricket.livecrickettv.cricketstreaming.database.AdEntity
 import livecricket.livecrickettv.cricketstreaming.network.AppRepository
 import livecricket.livecrickettv.cricketstreaming.R
+import livecricket.livecrickettv.cricketstreaming.ads.AdsSPGetSet
 import livecricket.livecrickettv.cricketstreaming.utilities.CricketApp
 import livecricket.livecrickettv.cricketstreaming.utilities.DialogManager
 import livecricket.livecrickettv.cricketstreaming.utilities.SplashPreloader
@@ -34,13 +39,13 @@ class SplashActivity : AppCompatActivity() {
 
     @Inject
     lateinit var repository: AppRepository
-
-    private var configRetryCount = 0
-
     private var isFlowStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (handleNotificationIntent(intent)) {
+            return
+        }
         getWindow().setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
@@ -58,6 +63,59 @@ class SplashActivity : AppCompatActivity() {
 
         loadSplashBackground()
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val extras = intent.extras ?: return false
+
+        val action = extras.getString("action") ?: extras.getString("click_action")
+        val rawUrl = extras.getString("app_url")
+            ?: extras.getString("url")
+            ?: extras.getString("link")
+            ?: extras.getString("new_app_url")
+            ?: extras.getString("new_app_outside_url")
+            ?: extras.getString("newAppUrl")
+            ?: extras.getString("store_url")
+
+        val isNewAppAction = action.equals("NEW_APP", ignoreCase = true) ||
+                action.equals("APP_PROMO", ignoreCase = true) ||
+                action.equals("new_app_promo", ignoreCase = true) ||
+                action.equals("new_app", ignoreCase = true)
+
+        if (isNewAppAction || !rawUrl.isNullOrEmpty()) {
+            val targetUrl = if (!rawUrl.isNullOrEmpty()) {
+                val trimmed = rawUrl.trim()
+                when {
+                    trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("market://") -> trimmed
+                    trimmed.startsWith("play.google.com") -> "https://$trimmed"
+                    trimmed.contains(".") -> "https://$trimmed"
+                    else -> "https://play.google.com/store/apps/details?id=$trimmed"
+                }
+            } else {
+                "https://play.google.com/store/apps/details?id=$packageName"
+            }
+
+            Log.d("LauncherActivity", "Notification click detected -> Redirecting to: $targetUrl")
+            try {
+                val browserIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(browserIntent)
+                finish()
+                return true
+            } catch (e: Exception) {
+                Log.e("LauncherActivity", "Failed to launch intent for URL: $targetUrl", e)
+            }
+        }
+        return false
+    }
+
 
     override fun onResume() {
         super.onResume()
@@ -102,59 +160,69 @@ class SplashActivity : AppCompatActivity() {
             isFlowStarted = false
             return
         }
-
         fetchConfigAndProceed()
     }
 
     private suspend fun fetchConfigAndProceed() {
-        // Linear call to suspending function
-        val isSuccess = repository.fetchAndSaveConfig { success, error ->
-            if (!success) {
-                android.util.Log.e("SplashActivity", "fetchConfigAndProceed: API failed with error: $error")
-            } else {
-                android.util.Log.e("SplashActivity", "fetchConfigAndProceed: API success")
-            }
-        }
-
-        if (isSuccess) {
-            val app = repository.getApp()
-            if (app != null) {
-                // Update AdTimeManager interval from server config (value is in seconds)
-                livecricket.livecrickettv.cricketstreaming.ads.AdTimeManager(this)
-                    .setAdIntervalInSeconds(app.adsTimeCountDown ?: 0)
-                livecricket.livecrickettv.cricketstreaming.ads.AdsSPGetSet().setAddFirstTimeSP(this, true)
-                val streaming = repository.getStreamingData(app.id).firstOrNull()?.streaming
-                val dialogShown = DialogManager.checkAndShowDialog(this, app, streaming, true)
-                if (dialogShown) return
-            }
-
-            val allAds = repository.getAllAds()
-            val adsHandler = AdsHelper.getInstance(this)
-            adsHandler.updateCache(app, allAds)
-            val appOpenId = allAds.find { it.adPlacement.equals("AppOpen", ignoreCase = true) }?.adUnitId
-            (application as CricketApp).appOpenManager?.setAppOpenAdId(appOpenId)
-
-            preloadAds(allAds)
-            loadAndShowAppOpenAd(allAds)
-        } else {
-            if (configRetryCount < 1) {
-                configRetryCount++
-                fetchConfigAndProceed()
-            } else {
-                showErrorDialog()
-            }
-        }
+        val loaded = fetchFromMainApi() || fetchFromBackupApi()
+        if (!loaded) Log.w("LauncherActivity", "All API calls failed, using DB data")
+        proceedWithAppData()
     }
+    private suspend fun fetchFromMainApi(): Boolean {
+        repeat(2) { index ->
+            val attempt = index + 1
+            val success = repository.fetchAndSaveConfig(force = true) { ok, error ->
+                if (!ok) Log.e("LauncherActivity", "Main API attempt $attempt failed: $error")
+            }
+            if (success) return true
+        }
+        return false
+    }
+
+    private suspend fun fetchFromBackupApi(): Boolean {
+        withContext(Dispatchers.Main) {
+            Toast.makeText(this@SplashActivity, "Your internet connection might be slow", Toast.LENGTH_LONG).show()
+        }
+        return repository.fetchAndSaveConfigFromBackup()
+    }
+    private suspend fun proceedWithAppData() {
+        val app = repository.getApp()
+        if (app == null) {
+            navigateToMain()
+            return
+        }
+
+        app.adsTimeCountDown?.let {
+            AdsHelper.getInstance(this).setAdInterval(it)
+        }
+        AdsSPGetSet().setAddFirstTimeSP(this, true)
+        val streaming = repository.getStreamingData(app.id).firstOrNull()?.streaming
+        val dialogShown = DialogManager.checkAndShowDialog(this, app, streaming, true)
+        if (dialogShown) return
+
+        val allAds = repository.getAllAds()
+        val adsHandler = AdsHelper.getInstance(this)
+        adsHandler.updateCache(app, allAds)
+
+        val appOpenAd = allAds.find { it.adPlacement.equals("AppOpen", ignoreCase = true) }
+        val appOpenId = if (appOpenAd?.isActive == true) appOpenAd.adUnitId else null
+        (application as CricketApp).appOpenManager?.setAppOpenAdId(appOpenId)
+
+        preloadAds(allAds)
+        loadAndShowAppOpenAd(allAds)
+    }
+
 
     private fun preloadAds(ads: List<AdEntity>) {
         AdsHelper.getInstance(this).preloadAdsByPlatform()
     }
 
     private suspend fun loadAndShowAppOpenAd(ads: List<AdEntity>) {
-        val appOpenId = ads.find { it.adPlacement.equals("AppOpen", ignoreCase = true) }?.adUnitId
+        val appOpenAd = ads.find { it.adPlacement.equals("AppOpen", ignoreCase = true) }
+        val appOpenId = if (appOpenAd?.isActive == true) appOpenAd.adUnitId else null
         val appOpenManager = (application as CricketApp).appOpenManager
 
-        if (appOpenId != null && appOpenManager != null) {
+        if (!appOpenId.isNullOrBlank() && appOpenManager != null) {
             suspendCancellableCoroutine { continuation ->
                 var isDone = false
                 var isShowing = false
@@ -170,21 +238,23 @@ class SplashActivity : AppCompatActivity() {
                 // Start 4-second timeout
                 timeoutHandler.postDelayed(timeoutRunnable, 4000)
 
-                appOpenManager.fetchAndShowAd(appOpenId, object : AppOpenManager.OnAppOpenAdListener {
-                    override fun onAdResult() {
-                        timeoutHandler.removeCallbacks(timeoutRunnable)
-                        if (!isDone) {
-                            isDone = true
-                            if (continuation.isActive) continuation.resume(Unit)
+                appOpenManager.fetchAndShowAd(
+                    appOpenId,
+                    object : AppOpenManager.OnAppOpenAdListener {
+                        override fun onAdResult() {
+                            timeoutHandler.removeCallbacks(timeoutRunnable)
+                            if (!isDone) {
+                                isDone = true
+                                if (continuation.isActive) continuation.resume(Unit)
+                            }
                         }
-                    }
 
-                    override fun onAdShowed() {
-                        isShowing = true
-                        // Ad is visible, cancel the timeout and wait for onAdResult (dismissed)
-                        timeoutHandler.removeCallbacks(timeoutRunnable)
-                    }
-                })
+                        override fun onAdShowed() {
+                            isShowing = true
+                            // Ad is visible, cancel the timeout and wait for onAdResult (dismissed)
+                            timeoutHandler.removeCallbacks(timeoutRunnable)
+                        }
+                    })
 
                 continuation.invokeOnCancellation {
                     timeoutHandler.removeCallbacks(timeoutRunnable)

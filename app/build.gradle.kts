@@ -20,7 +20,12 @@ android {
         localProperties.load(localPropertiesFile.inputStream())
     }
     val apiToken = localProperties.getProperty("API_TOKEN") ?: ""
+    val backupUser = localProperties.getProperty("BACKUP_USER") ?: ""
+    val backupPass = localProperties.getProperty("BACKUP_PASS") ?: ""
 
+    fun escapeBuildConfigString(str: String): String {
+        return str.replace("\\", "\\\\").replace("\"", "\\\"")
+    }
     defaultConfig {
         applicationId = "livecricket.livecrickettv.cricketstreaming"
         minSdk = 24
@@ -28,7 +33,9 @@ android {
         versionCode = 11
         versionName = "1.11"
 
-        buildConfigField("String", "API_TOKEN", "\"$apiToken\"")
+        buildConfigField("String", "API_TOKEN", "\"${escapeBuildConfigString(apiToken)}\"")
+        buildConfigField("String", "BACKUP_USER", "\"${escapeBuildConfigString(backupUser)}\"")
+        buildConfigField("String", "BACKUP_PASS", "\"${escapeBuildConfigString(backupPass)}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         

@@ -35,6 +35,7 @@ import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import livecricket.livecrickettv.cricketstreaming.linksSync.LiveSyncManager
 import livecricket.livecrickettv.cricketstreaming.utilities.TimeUtils
 import livecricket.livecrickettv.cricketstreaming.utilities.Utils
 import javax.inject.Inject
@@ -260,7 +261,9 @@ class LinksActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (eventId != -1 && !isHighlightsMode) {
-            viewModel.checkStalenessAndRecover(eventId)
+            if (LiveSyncManager.consumeConfigStale(this)) {
+                viewModel.refreshConfig(force = true)
+            }
         }
     }
 
@@ -346,6 +349,10 @@ class LinksActivity : AppCompatActivity() {
     }
 
     private fun updateAdapter(rv: RecyclerView, channels: List<Channel>, matchTitle: String) {
+        val emptyView = findViewById<View>(R.id.layout_empty_channels)
+        val hasStreamLinks = channels.any { !it.isPromotion }
+        emptyView?.visibility = if (!hasStreamLinks) View.VISIBLE else View.GONE
+        rv.visibility = if (channels.isEmpty()) View.GONE else View.VISIBLE
         rv.adapter = ChannelAdapter(channels) { channel ->
             channel.link?.let { link ->
                 val intent = Intent(this@LinksActivity, NewPlayerActivity::class.java).apply {
@@ -372,7 +379,7 @@ class LinksActivity : AppCompatActivity() {
 
                     setAction(Intent.ACTION_SEND)
                     setType("text/plain")
-                    putExtra(Intent.EXTRA_TEXT, link.linkUrl?: link.mpdLink)
+                    putExtra(Intent.EXTRA_TEXT, link.linkUrl ?: link.mpdLink)
                 }
                 if (isFinishing || isDestroyed) return@ChannelAdapter
                 AdsHelper.getInstance(applicationContext)

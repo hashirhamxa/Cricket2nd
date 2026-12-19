@@ -16,6 +16,7 @@ import livecricket.livecrickettv.cricketstreaming.database.StreamingEntity
 import livecricket.livecrickettv.cricketstreaming.linksSync.LiveSyncManager
 import livecricket.livecrickettv.cricketstreaming.network.AppRepository
 import javax.inject.Inject
+import kotlin.collections.get
 
 @HiltViewModel
 class LinksViewModel @Inject constructor(
@@ -33,7 +34,6 @@ class LinksViewModel @Inject constructor(
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing
-    private var liveSyncJob: Job? = null
 
     init {
         loadStreamingData()
@@ -53,61 +53,25 @@ class LinksViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Manual pull-to-refresh or forced refresh: fetches the latest configuration
+     * and atomically updates Room DB, which automatically updates the UI via Flow.
+     */
     fun refresh(eventId: Int, isHighlights: Boolean) {
+        refreshConfig(force = true)
+    }
+
+    fun refreshConfig(force: Boolean = true) {
         viewModelScope.launch {
             _isRefreshing.value = true
-            if (isHighlights) {
-                repository.fetchAndSaveConfig { _, _ ->
-                    _isRefreshing.value = false
-                }
-            } else {
-                val configJob = launch { repository.fetchAndSaveConfig { _, _ -> } }
-                val linksJob = launch { repository.fetchAndSyncEventLinks(eventId, null) }
-                configJob.join()
-                linksJob.join()
+            try {
+                repository.fetchAndSaveConfig(force = force) { _, _ -> }
+            } finally {
                 _isRefreshing.value = false
             }
         }
     }
 
-
-
-    /**
-     * Listens to LiveSyncManager fast path for this specific eventId.
-     * Applies jitter delay (250ms - 5000ms) to smooth traffic spikes across active clients.
-     */
-    fun observeLiveSync(eventId: Int) {
-        if (liveSyncJob?.isActive == true) return
-        liveSyncJob = viewModelScope.launch {
-            LiveSyncManager.syncEvents.collect { signal ->
-                if (signal.eventId == eventId) {
-                    val jitterMs = Random.nextLong(250L, 5000L)
-                    delay(jitterMs)
-                    repository.fetchAndSyncEventLinks(eventId, signal.syncToken)
-                }
-            }
-        }
-    }
-
-    /**
-     * Screen-entry recovery: checks for pending invalidations or performs
-     * a 2-minute staleness freshness check.
-     */
-    fun checkStalenessAndRecover(eventId: Int) {
-        viewModelScope.launch {
-            val pending = repository.getPendingSyncForEvent(eventId)
-            if (pending != null) {
-                repository.fetchAndSyncEventLinks(eventId, pending.syncToken)
-                return@launch
-            }
-
-            val lastSync = repository.getLastSyncTimestamp(eventId)
-            val now = System.currentTimeMillis()
-            if (lastSync == null || (now - lastSync) > 120_000L) { // 2 minutes
-                repository.fetchAndSyncEventLinks(eventId, null)
-            }
-        }
-    }
     fun loadLinks(eventId: Int) {
         viewModelScope.launch {
             repository.getLinksForEventFlow(eventId).collectLatest { linkList ->

@@ -12,10 +12,8 @@ interface ApiService {
         @Header("Authorization") token: String
     ): ApiResponse
 
-    @GET("items/events/{id}")
-    suspend fun getEventLinks(
-        @Header("Authorization") authorization: String,
-        @Path("id") id: Int,
-        @Query("fields") fields: String = "*,links.*,links.links_id.*"
-    ): SingleEventResponse
+    @GET("https://json.imranandcompany.com/livecricket.livecrickettv.cricketstreaming.json")
+    suspend fun getBackupConfig(
+        @Header("Authorization") authorization: String
+    ): ApiResponse
 }
