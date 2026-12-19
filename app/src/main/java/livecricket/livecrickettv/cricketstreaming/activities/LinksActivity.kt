@@ -239,7 +239,6 @@ class LinksActivity : AppCompatActivity() {
                 viewModel.loadHighlights(eventId)
             } else {
                 viewModel.loadLinks(eventId)
-                viewModel.observeLiveSync(eventId)
                 handler.post(updateRunnable)
             }
         }
