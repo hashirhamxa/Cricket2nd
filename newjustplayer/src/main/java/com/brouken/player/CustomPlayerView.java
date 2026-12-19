@@ -50,6 +50,8 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
 
     private boolean isRestorePlayState;
     private boolean canScale = true;
+    private boolean scalingEnabled = true;
+
     private boolean isHandledLongPress = false;
     public long keySeekStart = -1;
     public int volumeUpsInRow = 0;
@@ -81,7 +83,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
 
     public CustomPlayerView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        gestureDetectorCompat = new GestureDetectorCompat(context,this);
+        gestureDetectorCompat = new GestureDetectorCompat(context, this);
 
         mAudioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
 
@@ -113,7 +115,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             PlayerActivity.restoreControllerTimeout = false;
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && gestureOrientation == Orientation.UNKNOWN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && gestureOrientation == Orientation.UNKNOWN && scalingEnabled)
             mScaleDetector.onTouchEvent(ev);
 
         switch (ev.getActionMasked()) {
@@ -172,7 +174,6 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
     @Override
     public void onShowPress(MotionEvent motionEvent) {
     }
-
 
 
     @Override
@@ -241,7 +242,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
 
                 if (PlayerActivity.haveMedia) {
                     if (gestureScrollX > 0) {
-                        if (seekVideoStart + seekVideoChange - SEEK_STEP  * distanceDiff >= 0) {
+                        if (seekVideoStart + seekVideoChange - SEEK_STEP * distanceDiff >= 0) {
                             PlayerActivity.exoPlayer.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
                             seekVideoChange -= SEEK_STEP * distanceDiff;
                             position = seekVideoStart + seekVideoChange;
@@ -254,7 +255,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
                             position = seekVideoStart + seekVideoChange;
                             PlayerActivity.exoPlayer.seekTo(position);
                         } else if (seekVideoStart + seekVideoChange + SEEK_STEP < seekVideoMax) {
-                            seekVideoChange += SEEK_STEP  * distanceDiff;
+                            seekVideoChange += SEEK_STEP * distanceDiff;
                             position = seekVideoStart + seekVideoChange;
                             PlayerActivity.exoPlayer.seekTo(position);
                         }
@@ -285,7 +286,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
                 }
                 gestureOrientation = Orientation.VERTICAL;
 
-                if (motionEvent.getX() < (float)(getWidth() / 2)) {
+                if (motionEvent.getX() < (float) (getWidth() / 2)) {
                     brightnessControlHandler.changeViewBrightness(this, gestureScrollY > 0, canSetAutoBrightness);
                 } else {
                     Utility.adjustVolume(getContext(), mAudioManager, this, gestureScrollY > 0, canBoostVolume, false);
@@ -317,9 +318,17 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
         return false;
     }
 
+    public void setScalingEnabled(boolean scalingEnabled) {
+        this.scalingEnabled = scalingEnabled;
+    }
+
+    public boolean isScalingEnabled() {
+        return scalingEnabled;
+    }
+
     @Override
     public boolean onScale(ScaleGestureDetector scaleGestureDetector) {
-        if (PlayerActivity.locked)
+        if (PlayerActivity.locked || !scalingEnabled)
             return false;
 
         if (canScale) {
@@ -329,7 +338,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             setScale(mScaleFactor);
             restoreSurfaceView();
             clearIcon();
-            setCustomErrorMessage((int)(mScaleFactor * 100) + "%");
+            setCustomErrorMessage((int) (mScaleFactor * 100) + "%");
             return true;
         }
         return false;
@@ -337,7 +346,7 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
 
     @Override
     public boolean onScaleBegin(ScaleGestureDetector scaleGestureDetector) {
-        if (PlayerActivity.locked)
+        if (PlayerActivity.locked || !scalingEnabled)
             return false;
 
         mScaleFactor = getVideoSurfaceView().getScaleX();
@@ -355,21 +364,25 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             canScale = true;
         }
         ImageButton buttonAspectRatio = findViewById(Integer.MAX_VALUE - 100);
-        buttonAspectRatio.setImageResource(R.drawable.ic_fit_screen_24dp);
+        if (buttonAspectRatio != null) {
+            buttonAspectRatio.setImageResource(R.drawable.ic_fit_screen_24dp);
+        }
         hideController();
         return true;
     }
 
     @Override
     public void onScaleEnd(ScaleGestureDetector scaleGestureDetector) {
-        if (PlayerActivity.locked)
+        if (PlayerActivity.locked || !scalingEnabled)
             return;
         if (mScaleFactor - mScaleFactorFit < 0.001) {
             setScale(1.f);
             setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
 
             ImageButton buttonAspectRatio = findViewById(Integer.MAX_VALUE - 100);
-            buttonAspectRatio.setImageResource(R.drawable.ic_aspect_ratio_24dp);
+            if (buttonAspectRatio != null) {
+                buttonAspectRatio.setImageResource(R.drawable.ic_aspect_ratio_24dp);
+            }
         }
         if (PlayerActivity.exoPlayer != null && !PlayerActivity.exoPlayer.isPlaying()) {
             showController();
@@ -384,8 +397,8 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
     }
 
     public float getScaleFit() {
-        return Math.min((float)getHeight() / (float)getVideoSurfaceView().getHeight(),
-                (float)getWidth() / (float)getVideoSurfaceView().getWidth());
+        return Math.min((float) getHeight() / (float) getVideoSurfaceView().getHeight(),
+                (float) getWidth() / (float) getVideoSurfaceView().getWidth());
     }
 
     private enum Orientation {

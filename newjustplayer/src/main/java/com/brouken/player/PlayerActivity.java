@@ -442,6 +442,11 @@ public class PlayerActivity extends Activity {
             imgCopyrightBlocker = customPlayerView.findViewById(R.id.img_copyright_blocker);
         }
 
+        if (showCopyrightBlocker && customPlayerView != null) {
+            customPlayerView.setScalingEnabled(false);
+            customPlayerView.setScale(1.f);
+        }
+
         if (showCopyrightBlocker && copyrightBlockerContainer != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && imgCopyrightBlocker != null) {
                 imgCopyrightBlocker.setClipToOutline(true);
@@ -575,6 +580,7 @@ public class PlayerActivity extends Activity {
         aspectRatioBtn.setContentDescription(getString(R.string.button_crop));
         updatebuttonAspectRatioIcon();
         aspectRatioBtn.setOnClickListener(view -> {
+            if (showCopyrightBlocker) return;
             customPlayerView.setScale(1.f);
             if (customPlayerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
                 customPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
@@ -589,6 +595,7 @@ public class PlayerActivity extends Activity {
         });
         if (isTvBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             aspectRatioBtn.setOnLongClickListener(v -> {
+                if (showCopyrightBlocker) return true;
                 scaleStart();
                 updatebuttonAspectRatioIcon();
                 return true;
@@ -738,6 +745,9 @@ public class PlayerActivity extends Activity {
         controls.addView(exoSubtitle);
         exoSubtitle.setVisibility(View.GONE);
         controls.addView(aspectRatioBtn);
+        if (showCopyrightBlocker) {
+            aspectRatioBtn.setVisibility(View.GONE);
+        }
 
 //        if (Utility.isPiPSupported(this) && piPBtn != null) {
 //            controls.addView(piPBtn);
@@ -1423,14 +1433,23 @@ public class PlayerActivity extends Activity {
                 customTimeBar.setBufferedColor(0x33FFFFFF);
             }
 
-            customPlayerView.setResizeMode(spHandler.resizeMode);
-
-            if (spHandler.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FILL) {
-                customPlayerView.setScale(spHandler.scale);
-            } else {
+            if (showCopyrightBlocker) {
+                customPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
                 customPlayerView.setScale(1.f);
+                customPlayerView.setScalingEnabled(false);
+                if (aspectRatioBtn != null) {
+                    aspectRatioBtn.setVisibility(View.GONE);
+                }
+            } else {
+                customPlayerView.setResizeMode(spHandler.resizeMode);
+
+                if (spHandler.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FILL) {
+                    customPlayerView.setScale(spHandler.scale);
+                } else {
+                    customPlayerView.setScale(1.f);
+                }
+                updatebuttonAspectRatioIcon();
             }
-            updatebuttonAspectRatioIcon();
 
             // Build unified HttpDataSource with headers & timeouts
             HashMap<String, String> headers = new HashMap<>();
@@ -1449,7 +1468,7 @@ public class PlayerActivity extends Activity {
             httpDataSourceFactory.setUserAgent(effectiveUserAgent);
 
             if (mpdLink == null || Objects.equals(mpdLink, "null")) {
-                resolveUriAndPreparePlayerAsync(httpDataSourceFactory, playerAviExtractorsFactory);
+                resolveUriAndPreparePlayerAsync(effectiveUserAgent, httpDataSourceFactory, playerAviExtractorsFactory);
             } else {
                 DashMediaSource.Factory dashMediaSourceFactory = new DashMediaSource.Factory(httpDataSourceFactory);
 
@@ -1464,7 +1483,9 @@ public class PlayerActivity extends Activity {
 
                 if (mpdKey == null || Objects.equals(mpdKey, "null") || !mpdKey.contains(":")) {
                     MediaSource mediaSource = dashMediaSourceFactory.createMediaSource(mediaItem);
-                    exoPlayer.setMediaSource(mediaSource);
+                    if (exoPlayer != null) {
+                        exoPlayer.setMediaSource(mediaSource);
+                    }
                 } else {
                     // Your MPD URL and Clear Key
                     String[] parts = mpdKey.split(":", 2);
@@ -1481,7 +1502,9 @@ public class PlayerActivity extends Activity {
                     // Build DASH media source
                     dashMediaSourceFactory.setDrmSessionManagerProvider(mItem -> drmSessionManager);
                     DashMediaSource dashMediaSource = dashMediaSourceFactory.createMediaSource(mediaItem);
-                    exoPlayer.setMediaSource(dashMediaSource);
+                    if (exoPlayer != null) {
+                        exoPlayer.setMediaSource(dashMediaSource);
+                    }
                 }
                 completePlayerInitialization();
             }
@@ -1491,12 +1514,12 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    private void resolveUriAndPreparePlayerAsync(DefaultHttpDataSource.Factory httpDataSourceFactory, PlayerAviExtractorsFactory playerAviExtractorsFactory) {
+    private void resolveUriAndPreparePlayerAsync(String effectiveUserAgent, DefaultHttpDataSource.Factory httpDataSourceFactory, PlayerAviExtractorsFactory playerAviExtractorsFactory) {
         new Thread(() -> {
             boolean isLs = "ls".equalsIgnoreCase(linkType) || (spHandler.mediaUri != null && (spHandler.mediaUri.toString().contains("ls_b64") || spHandler.mediaUri.toString().contains(":8089")));
 
             HashMap<String, String> outHeaders = new HashMap<>();
-            Uri resolvedEmbed = resolveEmbedUrlIfPresent(spHandler.mediaUri, userAgentHeader, refererHeader, outHeaders);
+            Uri resolvedEmbed = resolveEmbedUrlIfPresent(spHandler.mediaUri, effectiveUserAgent, refererHeader, outHeaders);
 
             Uri playbackUri;
             if (isLs) {
@@ -1506,6 +1529,9 @@ public class PlayerActivity extends Activity {
             }
 
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || exoPlayer == null) {
+                    return;
+                }
                 finishPlayerPreparation(playbackUri, outHeaders, httpDataSourceFactory, playerAviExtractorsFactory, isLs);
                 completePlayerInitialization();
             });
@@ -1513,11 +1539,16 @@ public class PlayerActivity extends Activity {
     }
 
     private void finishPlayerPreparation(Uri playbackUri, HashMap<String, String> outHeaders, DefaultHttpDataSource.Factory httpDataSourceFactory, PlayerAviExtractorsFactory playerAviExtractorsFactory, boolean isLs) {
-        if (outHeaders.containsKey("Referer")) {
+        if (exoPlayer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        if (outHeaders.containsKey("Referer") || outHeaders.containsKey("Origin")) {
             HashMap<String, String> currentHeaders = new HashMap<>();
             if (refererHeader != null && !refererHeader.isEmpty()) currentHeaders.put("Referer", refererHeader);
             if (originHeader != null && !originHeader.isEmpty()) currentHeaders.put("Origin", originHeader);
-            currentHeaders.put("Referer", outHeaders.get("Referer"));
+            if (outHeaders.containsKey("Referer")) currentHeaders.put("Referer", outHeaders.get("Referer"));
+            if (outHeaders.containsKey("Origin")) currentHeaders.put("Origin", outHeaders.get("Origin"));
             httpDataSourceFactory.setDefaultRequestProperties(currentHeaders);
         }
 
@@ -1526,17 +1557,10 @@ public class PlayerActivity extends Activity {
                 || uriStr.contains(".m3u8") || uriStr.contains(".php") || uriStr.contains(".js") || uriStr.contains(".json") || uriStr.contains("=m3u8");
 
         if (refererHeader != null || originHeader != null || userAgentHeader != null || isHls || outHeaders.containsKey("Referer")) {
-            MediaSource mediaSource;
-            if (isHls) {
-                mediaSource = new DefaultMediaSourceFactory(httpDataSourceFactory, playerAviExtractorsFactory)
-                        .createMediaSource(new MediaItem.Builder()
-                                .setUri(playbackUri)
-                                .setMimeType(MimeTypes.APPLICATION_M3U8)
-                                .build());
-            } else {
-                mediaSource = new DefaultMediaSourceFactory(httpDataSourceFactory)
-                        .createMediaSource(MediaItem.fromUri(playbackUri));
-            }
+            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(httpDataSourceFactory, playerAviExtractorsFactory);
+            MediaSource mediaSource = mediaSourceFactory.createMediaSource(new MediaItem.Builder()
+                    .setUri(playbackUri)
+                    .build());
             exoPlayer.setMediaSource(mediaSource, isHls ? C.TIME_UNSET : spHandler.getPosition());
         } else {
             MediaItem.Builder mediaItemBuilder = new MediaItem.Builder()
@@ -1566,6 +1590,10 @@ public class PlayerActivity extends Activity {
     }
 
     private void completePlayerInitialization() {
+        if (exoPlayer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
         if (haveMedia) {
             if (loudnessEnhancer != null) {
                 loudnessEnhancer.release();
@@ -1662,74 +1690,110 @@ public class PlayerActivity extends Activity {
     public static Uri resolveEmbedUrlIfPresent(Uri uri, String userAgent, String referer, HashMap<String, String> outHeaders) {
         if (uri == null) return null;
         String urlStr = uri.toString();
-        if (!urlStr.contains(".php") && !urlStr.contains("embed") && !urlStr.contains("iframe")) {
+        boolean isEmbed = urlStr.contains(".php") || urlStr.contains("embed") || urlStr.contains("iframe")
+                || urlStr.contains("canales") || urlStr.contains("global1") || (urlStr.contains("stream=") && !urlStr.contains(".m3u8"));
+        if (!isEmbed) {
             return uri;
         }
         try {
             URL url = new URL(urlStr);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            if (userAgent != null && !userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
-            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            String host = url.getProtocol() + "://" + url.getHost() + "/";
+            String effectiveReferer = (referer != null && !referer.isEmpty()) ? referer : host;
+            conn.setRequestProperty("Referer", effectiveReferer);
+            conn.setRequestProperty("Origin", host);
+            String effectiveUa = (userAgent != null && !userAgent.isEmpty())
+                    ? userAgent
+                    : "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            conn.setRequestProperty("User-Agent", effectiveUa);
 
             int responseCode = conn.getResponseCode();
             if (responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                String inputLine;
                 StringBuilder response = new StringBuilder();
-                while ((inputLine = in.readLine()) != null) {
-                    response.append(inputLine);
+                try (BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String inputLine;
+                    while ((inputLine = in.readLine()) != null) {
+                        response.append(inputLine).append('\n');
+                    }
                 }
-                in.close();
                 String html = response.toString();
-                // look for source src="..."
+
+                // 1. Check JS patterns (JWPlayer, Clappr, video scripts)
+                java.util.regex.Pattern[] patterns = new java.util.regex.Pattern[] {
+                        java.util.regex.Pattern.compile("(?:var\\s+)?playbackURL\\s*=\\s*[\"']([^\"']+)[\"']"),
+                        java.util.regex.Pattern.compile("(?:source|file|src|sourceUrl)\\s*:\\s*[\"'](https?:[/\\\\]+[^\"']+\\.m3u8[^\"']*)[\"']"),
+                        java.util.regex.Pattern.compile("[\"'](https?:[/\\\\]+[^\"']+(?:\\.m3u8|/mono\\.m3u8|/index\\.m3u8)[^\"']*)[\"']")
+                };
+                for (java.util.regex.Pattern pattern : patterns) {
+                    java.util.regex.Matcher matcher = pattern.matcher(html);
+                    if (matcher.find()) {
+                        String streamUrl = matcher.group(1).replace("\\/", "/").trim();
+                        if (!streamUrl.isEmpty() && (streamUrl.startsWith("http://") || streamUrl.startsWith("https://"))) {
+                            if (outHeaders != null) {
+                                outHeaders.put("Referer", effectiveReferer);
+                                outHeaders.put("Origin", host);
+                            }
+                            return Uri.parse(streamUrl);
+                        }
+                    }
+                }
+
+                // 2. Check HTML5 source tag: <source ... src="...">
                 java.util.regex.Matcher m = java.util.regex.Pattern.compile("source.*?src=[\"'](.*?)[\"']").matcher(html);
                 if (m.find()) {
-                    String src = m.group(1);
+                    String src = m.group(1).replace("\\/", "/").trim();
                     if (src.startsWith("//")) src = "https:" + src;
                     else if (src.startsWith("/")) {
                         src = url.getProtocol() + "://" + url.getHost() + src;
                     }
                     if (outHeaders != null) {
-                        outHeaders.put("Referer", urlStr);
+                        outHeaders.put("Referer", effectiveReferer);
+                        outHeaders.put("Origin", host);
                     }
                     return Uri.parse(src);
                 }
-                // look for iframe
+
+                // 3. Check iframe: <iframe ... src="...">
                 m = java.util.regex.Pattern.compile("iframe.*?src=[\"'](.*?)[\"']").matcher(html);
                 if (m.find()) {
-                    String src = m.group(1);
+                    String src = m.group(1).replace("\\/", "/").trim();
                     if (src.startsWith("//")) src = "https:" + src;
                     else if (src.startsWith("/")) {
                         src = url.getProtocol() + "://" + url.getHost() + src;
                     }
-                    return resolveEmbedUrlIfPresent(Uri.parse(src), userAgent, urlStr, outHeaders);
+                    return resolveEmbedUrlIfPresent(Uri.parse(src), effectiveUa, urlStr, outHeaders);
                 }
-                // look for window.atob or base64 m3u8
+
+                // 4. Check window.atob base64: atob("...")
                 m = java.util.regex.Pattern.compile("atob\\(['\"](.*?)['\"]\\)").matcher(html);
                 if (m.find()) {
                     try {
                         String dec = new String(Base64.decode(m.group(1), Base64.DEFAULT));
                         if (dec.contains(".m3u8")) {
                             if (outHeaders != null) {
-                                outHeaders.put("Referer", urlStr);
+                                outHeaders.put("Referer", effectiveReferer);
+                                outHeaders.put("Origin", host);
                             }
-                            return Uri.parse(dec);
+                            return Uri.parse(dec.replace("\\/", "/").trim());
                         }
-                    } catch (Exception e) {}
+                    } catch (Exception ignored) {}
                 }
-                // generic m3u8
+
+                // 5. Generic m3u8 in string
                 m = java.util.regex.Pattern.compile("[\"']([^\"']*?\\.m3u8.*?)[\"']").matcher(html);
                 if (m.find()) {
-                    String src = m.group(1);
+                    String src = m.group(1).replace("\\/", "/").trim();
                     if (src.startsWith("//")) src = "https:" + src;
                     else if (src.startsWith("/") && src.length() > 1) {
                         src = url.getProtocol() + "://" + url.getHost() + src;
                     }
                     if (outHeaders != null) {
-                        outHeaders.put("Referer", urlStr);
+                        outHeaders.put("Referer", effectiveReferer);
+                        outHeaders.put("Origin", host);
                     }
                     return Uri.parse(src);
                 }
@@ -2079,6 +2143,7 @@ public class PlayerActivity extends Activity {
 
         @Override
         public void onPlayerError(PlaybackException error) {
+            Log.e("PlayerActivity", "Playback error: " + error.getErrorCodeName() + " - " + error.getMessage(), error);
             updateVideoLoading(false);
             boolean isNetwork = Utility.isSupportedNetworkUri(spHandler.mediaUri);
             if (haveMedia && isNetwork && frameRendered && reconnectRetryCount < 2 && exoPlayer != null) {
@@ -2824,7 +2889,14 @@ public class PlayerActivity extends Activity {
 //        if (piPBtn != null) {
 //            Utility.setButtonEnabled(this, piPBtn, enable);
 //        }
-        Utility.setButtonEnabled(this, aspectRatioBtn, enable);
+        if (showCopyrightBlocker) {
+            if (aspectRatioBtn != null) {
+                aspectRatioBtn.setVisibility(View.GONE);
+                Utility.setButtonEnabled(this, aspectRatioBtn, false);
+            }
+        } else {
+            Utility.setButtonEnabled(this, aspectRatioBtn, enable);
+        }
         if (isTvBox) {
             Utility.setButtonEnabled(this, exoSettingsBtn, true);
         } else {
@@ -2833,6 +2905,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void scaleStart() {
+        if (showCopyrightBlocker) return;
         isScaling = true;
         if (customPlayerView.getResizeMode() != AspectRatioFrameLayout.RESIZE_MODE_FILL) {
             customPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
@@ -2846,6 +2919,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void scale(boolean up) {
+        if (showCopyrightBlocker) return;
         if (up) {
             scaleFactor += 0.01;
         } else {
@@ -2870,6 +2944,11 @@ public class PlayerActivity extends Activity {
     }
 
     private void updatebuttonAspectRatioIcon() {
+        if (aspectRatioBtn == null) return;
+        if (showCopyrightBlocker) {
+            aspectRatioBtn.setVisibility(View.GONE);
+            return;
+        }
         if (customPlayerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_FILL) {
             aspectRatioBtn.setImageResource(R.drawable.ic_fit_screen_24dp);
         } else {

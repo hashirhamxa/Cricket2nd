@@ -372,7 +372,7 @@ class LinksActivity : AppCompatActivity() {
 
                     setAction(Intent.ACTION_SEND)
                     setType("text/plain")
-                    putExtra(Intent.EXTRA_TEXT, link.linkUrl)
+                    putExtra(Intent.EXTRA_TEXT, link.linkUrl?: link.mpdLink)
                 }
                 if (isFinishing || isDestroyed) return@ChannelAdapter
                 AdsHelper.getInstance(applicationContext)
