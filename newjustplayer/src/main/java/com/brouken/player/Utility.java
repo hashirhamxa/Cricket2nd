@@ -197,8 +197,14 @@ class Utility {
 
         try {
             if (volume != volumeMax || (PlayerActivity.boostLevel == 0 && !raise)) {
-                if (PlayerActivity.loudnessEnhancer != null)
-                    PlayerActivity.loudnessEnhancer.setEnabled(false);
+                if (PlayerActivity.loudnessEnhancer != null) {
+                    try {
+                        PlayerActivity.loudnessEnhancer.setEnabled(PlayerActivity.boostLevel > 0);
+                    } catch (Exception e) {
+                        Log.e("Utility", "LoudnessEnhancer error: " + e.getMessage());
+                        PlayerActivity.loudnessEnhancer = null;
+                    }
+                }
 
                 //  Wrapped in try/catch
                 try {
