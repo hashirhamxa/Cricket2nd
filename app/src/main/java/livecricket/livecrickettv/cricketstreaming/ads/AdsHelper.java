@@ -304,7 +304,7 @@ public class AdsHelper {
         isUnityInitializing = true;
         try {
             String unityGameId = getAdUnitId("unity", "appId");
-            if (unityGameId == null) unityGameId = "800494256";
+            if (unityGameId == null) unityGameId = "800544005";
             final String finalGameId = unityGameId;
             boolean testMode = BuildConfig.DEBUG;
             Context initContext = context != null ? context.getApplicationContext() : appContext;
