@@ -26,30 +26,31 @@ class ScoreViewModel @Inject constructor(
 
     init {
         observeMatches()
-        refresh()
+        refresh(isPullToRefresh = false)
+
     }
 
-    fun refresh() {
+    fun refresh(isPullToRefresh: Boolean = true) {
+        if (_isRefreshing.value) return
         viewModelScope.launch {
             _isRefreshing.value = true
-            
-            // 1. Refresh global server config first (App config, Ads, API Keys)
-            repository.fetchAndSaveConfig { success, _ ->
-                if (success) {
-                    // 2. After config is updated, re-fetch live scores using the fresh API key
-                    viewModelScope.launch {
-                        repository.getApp()?.let { app ->
-                            val streamingData = repository.getStreamingData(app.id).firstOrNull()
-                            val apiKey = streamingData?.scores?.find { it.type == "cricket" }?.api
-                            if (!apiKey.isNullOrEmpty()) {
-                                matchRepository.fetchCurrentMatches(apiKey)
-                            }
-                        }
-                        _isRefreshing.value = false
-                    }
-                } else {
-                    _isRefreshing.value = false
+            try {
+                if (isPullToRefresh) {
+                    // 1. Refresh global server config first on pull-to-refresh
+                    repository.fetchAndSaveConfig { _, _ -> }
                 }
+                // 2. Fetch live scores using the API key from database
+                repository.getApp()?.let { app ->
+                    val streamingData = repository.getStreamingData(app.id).firstOrNull()
+                    val apiKey = streamingData?.scores?.find { it.type == "cricket" }?.api
+                    if (!apiKey.isNullOrEmpty()) {
+                        matchRepository.fetchCurrentMatches(apiKey)
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                _isRefreshing.value = false
             }
         }
     }
