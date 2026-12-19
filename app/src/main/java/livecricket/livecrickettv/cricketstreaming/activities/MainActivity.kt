@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
                                 .alpha(0f)
                                 .setDuration(300)
                                 .withEndAction {
+                                    if (isFinishing || isDestroyed) return@withEndAction
                                     shimmerContainer.visibility = View.GONE
                                     checkNotificationPermission()
                                     // Gather AdMob GDPR consent smoothly in HomeDashboardActivity
@@ -148,7 +149,9 @@ class MainActivity : AppCompatActivity() {
                                     // Trigger In-App Review check after UI reveal
                                     lifecycleScope.launch {
                                         delay(5000) // Wait 5 seconds after reveal
-                                        ReviewHelper.maybeShowReview(this@MainActivity)
+                                        if (!isFinishing && !isDestroyed) {
+                                            ReviewHelper.maybeShowReview(this@MainActivity)
+                                        }
                                     }
                                 }
 
