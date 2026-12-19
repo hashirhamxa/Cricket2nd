@@ -26,7 +26,7 @@ class AppRepository @Inject constructor(
     private var lastConfigFetchTime: Long = 0L
 
     companion object {
-        private const val CURRENT_PACKAGE = "livecrickettv.livecrickettvhd.livecrickettvhdstreaming"
+        private const val CURRENT_PACKAGE = "livecricket.livecrickettv.cricketstreaming"
         private const val FILTER_HIGHLIGHTS_BY_VISIBILITY = true
     }
 
