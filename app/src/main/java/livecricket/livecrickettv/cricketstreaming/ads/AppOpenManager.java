@@ -6,6 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
@@ -24,9 +28,15 @@ import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.appopen.AppOpenAd;
 
 import java.io.File;
+import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Locale;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+
 
 import livecricket.livecrickettv.cricketstreaming.BuildConfig;
 import livecricket.livecrickettv.cricketstreaming.newplayer.NewPlayerActivity;
@@ -263,7 +273,16 @@ public class AppOpenManager implements Application.ActivityLifecycleCallbacks, D
     // =========================================================================
     // SECURITY & SNIFFER DETECTION
     // =========================================================================
+    public static final boolean BLOCK_ANY_CUSTOM_PRIVATE_DNS = false;
 
+    public static final Set<String> ADBLOCK_DNS_IPS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "94.140.14.14", "94.140.15.15", "94.140.14.15", "94.140.15.16",
+            "45.90.28.0", "45.90.30.0", "76.76.2.2", "76.76.10.2"
+    )));
+
+    public static final String[] ADBLOCK_DNS_KEYWORDS = {
+            "adguard", "nextdns", "controld", "adblock", "blokada", "dnsforge", "ad-block", "noads"
+    };
     public static boolean checkSniffer(Activity currentActivity) {
         if (BuildConfig.DEBUG || currentActivity == null) return false;
         boolean isThreatDetected = false;
@@ -277,6 +296,14 @@ public class AppOpenManager implements Application.ActivityLifecycleCallbacks, D
             }
             threatMessage = "VPN Detected";
             detailMessage = "Our app has detected that you're using a VPN or sniffer app. Please uninstall or disable it to continue.";
+            isThreatDetected = true;
+        } else if (isAdBlockDnsActive(currentActivity)) {
+            if (currentActivity instanceof NewPlayerActivity) {
+                Toast.makeText(currentActivity, "Custom DNS / Ad Blocker Detected", Toast.LENGTH_SHORT).show();
+                currentActivity.finishAffinity();
+            }
+            threatMessage = "Custom DNS / Ad Blocker Detected";
+            detailMessage = "Our app has detected a custom DNS or ad blocker on your device. Please turn it off to continue using the app. Go to Settings > Network & internet > Private DNS and set it to Off or Automatic.";
             isThreatDetected = true;
         } else if (isUsingProxy(currentActivity)) {
             if (currentActivity instanceof NewPlayerActivity) {
@@ -331,12 +358,18 @@ public class AppOpenManager implements Application.ActivityLifecycleCallbacks, D
         if (isThreatDetected) {
             String finalThreatMessage = threatMessage;
             String positiveBtn = "Exit";
-            if (finalThreatMessage.contains("Developer Options Enabled") || finalThreatMessage.contains("Wireless Debugging Enabled")) {
+            if (finalThreatMessage.contains("Custom DNS")) {
+                positiveBtn = "Open Settings";
+            } else if (finalThreatMessage.contains("Developer Options Enabled")
+                    || finalThreatMessage.contains("Wireless Debugging Enabled")) {
                 positiveBtn = "Disable";
             }
             Utils.showCustomDialog(currentActivity, threatMessage, detailMessage, positiveBtn, "Cancel", false, false, null,
                     view -> {
-                        if (finalThreatMessage.contains("Developer Options Enabled") || finalThreatMessage.contains("Wireless Debugging Enabled")) {
+                        if (finalThreatMessage.contains("Custom DNS")) {
+                            openDnsSettings(currentActivity);
+                        } else if (finalThreatMessage.contains("Developer Options Enabled")
+                                || finalThreatMessage.contains("Wireless Debugging Enabled")) {
                             Intent intent = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
                             currentActivity.startActivity(intent);
                         } else {
@@ -350,7 +383,112 @@ public class AppOpenManager implements Application.ActivityLifecycleCallbacks, D
 
         return false;
     }
+    public static boolean isAdBlockDnsActive(Context context) {
+        if (context == null) return false;
+        try {
+            String mode = Settings.Global.getString(context.getContentResolver(), "private_dns_mode");
+            String specifier = Settings.Global.getString(context.getContentResolver(), "private_dns_specifier");
 
+            if (mode != null && !mode.equalsIgnoreCase("off")) {
+                if (specifier != null && !specifier.trim().isEmpty()) {
+                    if (BLOCK_ANY_CUSTOM_PRIVATE_DNS || matchesAdBlockKeyword(specifier)) {
+                        return true;
+                    }
+                } else if (mode.equalsIgnoreCase("hostname") && BLOCK_ANY_CUSTOM_PRIVATE_DNS) {
+                    return true;
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    Network activeNetwork = cm.getActiveNetwork();
+                    if (activeNetwork != null) {
+                        LinkProperties linkProperties = cm.getLinkProperties(activeNetwork);
+                        if (linkProperties != null) {
+                            if (linkProperties.isPrivateDnsActive()) {
+                                String serverName = linkProperties.getPrivateDnsServerName();
+                                if (serverName != null && !serverName.trim().isEmpty()) {
+                                    if (BLOCK_ANY_CUSTOM_PRIVATE_DNS || matchesAdBlockKeyword(serverName)) {
+                                        return true;
+                                    }
+                                } else if (BLOCK_ANY_CUSTOM_PRIVATE_DNS) {
+                                    return true;
+                                }
+                            }
+
+                            List<InetAddress> dnsServers = linkProperties.getDnsServers();
+                            for (InetAddress addr : dnsServers) {
+                                if (addr == null) continue;
+                                String hostAddress = addr.getHostAddress();
+                                if (hostAddress != null && ADBLOCK_DNS_IPS.contains(hostAddress)) {
+                                    return true;
+                                }
+                                if (matchesAdBlockKeyword(hostAddress) || matchesAdBlockKeyword(addr.getHostName())) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return isAdBlockerAppInstalled(context);
+
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Error checking ad block DNS: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public static boolean matchesAdBlockKeyword(String host) {
+        if (host == null || host.trim().isEmpty()) return false;
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        for (String keyword : ADBLOCK_DNS_KEYWORDS) {
+            if (lowerHost.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isAdBlockerAppInstalled(Context context) {
+        if (context == null) return false;
+        String[] adBlockApps = {
+                "com.adguard.android",
+                "com.adguard.android.contentblocker",
+                "org.adblockplus.android",
+                "org.blokada.alarm",
+                "org.blokada.origin.alarm",
+                "eu.faircode.netguard",
+                "com.nextdns.android",
+                "org.jak_linux.dns66"
+        };
+
+        PackageManager pm = context.getPackageManager();
+        for (String packageName : adBlockApps) {
+            try {
+                pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES);
+                return true;
+            } catch (PackageManager.NameNotFoundException ignored) {}
+        }
+        return false;
+    }
+
+    public static void openDnsSettings(Activity activity) {
+        if (activity == null) return;
+        try {
+            Intent intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+            activity.startActivity(intent);
+        } catch (Exception e1) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_SETTINGS);
+                activity.startActivity(intent);
+            } catch (Exception e2) {
+                Log.e(LOG_TAG, "Failed to open settings: " + e2.getMessage());
+            }
+        }
+    }
     private static boolean isUsingProxy(Activity activity) {
         String proxyHost = System.getProperty("http.proxyHost");
         String proxyPort = System.getProperty("http.proxyPort");
@@ -415,10 +553,17 @@ public class AppOpenManager implements Application.ActivityLifecycleCallbacks, D
     }
 
     public static boolean checkVPN(Activity currentActivity) {
+        if (currentActivity == null) return false;
         try {
             ConnectivityManager cm = (ConnectivityManager) currentActivity.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null && cm.getNetworkInfo(ConnectivityManager.TYPE_VPN) != null) {
-                return cm.getNetworkInfo(ConnectivityManager.TYPE_VPN).isConnectedOrConnecting();
+            if (cm != null) {
+                Network activeNetwork = cm.getActiveNetwork();
+                if (activeNetwork != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(activeNetwork);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        return true;
+                    }
+                }
             }
         } catch (Exception ignored) {}
         return false;

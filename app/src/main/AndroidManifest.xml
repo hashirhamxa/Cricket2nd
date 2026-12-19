@@ -8,6 +8,33 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 
+    <queries>
+        <!-- Packet capture / sniffer apps -->
+        <package android:name="com.guoshi.httpcanary" />
+        <package android:name="app.greyshirts.sslcapture" />
+        <package android:name="com.minhui.networkcapture" />
+        <package android:name="com.egorovandreyrm.pcapremote" />
+        <package android:name="com.evbadroid.wicapdemo" />
+        <package android:name="com.evbadroid.wicap" />
+        <package android:name="com.packagesniffer" />
+        <package android:name="jp.co.taosoftware.android.packetcapture" />
+        <package android:name="com.emanuelef.remote_capture" />
+        <package android:name="com.pcap.packetcapture" />
+        <package android:name="com.kpnh.pcap" />
+        <package android:name="com.reqable.android" />
+        <package android:name="com.northghost.touchvpn" />
+
+        <!-- Ad blocker apps -->
+        <package android:name="com.adguard.android" />
+        <package android:name="com.adguard.android.contentblocker" />
+        <package android:name="org.adblockplus.android" />
+        <package android:name="org.blokada.alarm" />
+        <package android:name="org.blokada.origin.alarm" />
+        <package android:name="eu.faircode.netguard" />
+        <package android:name="com.nextdns.android" />
+        <package android:name="org.jak_linux.dns66" />
+    </queries>
+
     <application
         android:name=".utilities.CricketApp"
         android:allowBackup="true"
