@@ -51,10 +51,13 @@ class ScoreDetailActivity : AppCompatActivity() {
         val matchId = intent.getStringExtra("MATCH_ID") ?: ""
 
         findViewById<android.widget.ImageButton>(R.id.btn_back).setOnClickListener {
-            AdsHelper.getInstance(this@ScoreDetailActivity)
+            if (isFinishing || isDestroyed) return@setOnClickListener
+            AdsHelper.getInstance(applicationContext)
                 .showAd_Mob_X_Inter_With_Time(this@ScoreDetailActivity) {
-                finish()
-            }
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
+                }
         }
 
         val rvScores = findViewById<RecyclerView>(R.id.recycler_scores)
@@ -76,33 +79,26 @@ class ScoreDetailActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val ads = repository.getAllAds()
 
-            // Preload Interstitial
-            ads.find { it.adPlacement.equals("Interstitial", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@ScoreDetailActivity).preloadAdADMOB_X_Inter(this@ScoreDetailActivity, ad.adUnitId)
-                }
-            }
-
-            // Preload Rewarded
-            ads.find { it.adPlacement.equals("Rewarded", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@ScoreDetailActivity).preloadRewardedAd(this@ScoreDetailActivity, ad.adUnitId)
-                }
-            }
+            // Preload ads
+            AdsHelper.getInstance(this@ScoreDetailActivity)
+                .preloadAdsByPlatform()
         }
     }
 
     override fun onBackPressed() {
-        AdsHelper.getInstance(this@ScoreDetailActivity)
+        if (isFinishing || isDestroyed) return
+        AdsHelper.getInstance(applicationContext)
             .showAd_Mob_X_Inter_With_Time(this@ScoreDetailActivity) {
-            super.onBackPressed()
-        }
+                if (!isFinishing && !isDestroyed) {
+                    super.onBackPressed()
+                }
+            }
     }
 
     private fun bindMatchData(match: MatchEntity, rv: RecyclerView) {
         findViewById<TextView>(R.id.text_match_name).text = "${match.team1} vs ${match.team2}"
         findViewById<TextView>(R.id.text_match_status).text = match.status
-        
+
         findViewById<TextView>(R.id.text_venue).text = "Venue: ${match.venue}"
         findViewById<TextView>(R.id.text_date).text = "Date: ${match.date}"
         findViewById<TextView>(R.id.text_match_type).text = "Type: ${match.matchType}"

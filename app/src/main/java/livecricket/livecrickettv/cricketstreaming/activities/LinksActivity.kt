@@ -107,9 +107,12 @@ class LinksActivity : AppCompatActivity() {
             .into(imgHero)
 
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener {
-            AdsHelper.getInstance(this@LinksActivity)
+            if (isFinishing || isDestroyed) return@setOnClickListener
+            AdsHelper.getInstance(applicationContext)
                 .showAd_Mob_X_Inter_With_Time(this@LinksActivity) {
-                    finish()
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
                 }
         }
 
@@ -158,7 +161,7 @@ class LinksActivity : AppCompatActivity() {
                             }.toMutableList()
 
                             if (streaming != null && streaming.showAppPromotionInList == true && !streaming.newAppOutsideUrl.isNullOrEmpty()) {
-                                 val promoChannel = Channel(
+                                val promoChannel = Channel(
                                     name = streaming.outsideUrlTitle ?: "New App Available",
                                     quality = "",
                                     isPromotion = true,
@@ -245,9 +248,12 @@ class LinksActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        AdsHelper.getInstance(this@LinksActivity)
+        if (isFinishing || isDestroyed) return
+        AdsHelper.getInstance(applicationContext)
             .showAd_Mob_X_Inter_With_Time(this@LinksActivity) {
-                super.onBackPressed()
+                if (!isFinishing && !isDestroyed) {
+                    super.onBackPressed()
+                }
             }
     }
 
@@ -275,13 +281,7 @@ class LinksActivity : AppCompatActivity() {
             ads.find { it.adPlacement.equals("Rewarded", ignoreCase = true) }?.let { ad ->
                 rewardedAdKey = ad.adUnitId ?: ""
             }
-            val adsHelper = AdsHelper.getInstance(this@LinksActivity)
-            if (!interstitialAdKey.isEmpty()) {
-                adsHelper.preloadAdADMOB_X_Inter(this@LinksActivity, interstitialAdKey)
-            }
-            if (!rewardedAdKey.isEmpty()) {
-                adsHelper.preloadRewardedAd(this@LinksActivity, rewardedAdKey)
-            }
+            AdsHelper.getInstance(this@LinksActivity).preloadAdsByPlatform()
         }
     }
 
@@ -374,9 +374,12 @@ class LinksActivity : AppCompatActivity() {
                     setType("text/plain")
                     putExtra(Intent.EXTRA_TEXT, link.linkUrl)
                 }
-                AdsHelper.getInstance(this@LinksActivity)
+                if (isFinishing || isDestroyed) return@ChannelAdapter
+                AdsHelper.getInstance(applicationContext)
                     .showAd_Mob_X_Inter_With_Time(this@LinksActivity) {
-                        startActivity(intent)
+                        if (!isFinishing && !isDestroyed) {
+                            startActivity(intent)
+                        }
                     }
             }
         }

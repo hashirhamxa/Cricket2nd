@@ -129,6 +129,8 @@ class SplashActivity : AppCompatActivity() {
             }
 
             val allAds = repository.getAllAds()
+            val adsHandler = AdsHelper.getInstance(this)
+            adsHandler.updateCache(app, allAds)
             val appOpenId = allAds.find { it.adPlacement.equals("AppOpen", ignoreCase = true) }?.adUnitId
             (application as CricketApp).appOpenManager?.setAppOpenAdId(appOpenId)
 
@@ -145,13 +147,7 @@ class SplashActivity : AppCompatActivity() {
     }
 
     private fun preloadAds(ads: List<AdEntity>) {
-        val adsHelper = AdsHelper.getInstance(this)
-        ads.find { it.adPlacement.equals("Interstitial", ignoreCase = true) }?.adUnitId?.let {
-            adsHelper.preloadAdADMOB_X_Inter(this, it)
-        }
-        ads.find { it.adPlacement.equals("Rewarded", ignoreCase = true) }?.adUnitId?.let {
-            adsHelper.preloadRewardedAd(this, it)
-        }
+        AdsHelper.getInstance(this).preloadAdsByPlatform()
     }
 
     private suspend fun loadAndShowAppOpenAd(ads: List<AdEntity>) {

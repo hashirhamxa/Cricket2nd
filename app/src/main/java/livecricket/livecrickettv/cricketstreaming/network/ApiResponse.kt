@@ -27,6 +27,13 @@ data class AppData(
     @SerializedName("product_id") val productId: String?,
     @SerializedName("socail_media_links") val socialMediaLinks: List<SocialMediaLink>?,
     @SerializedName("ads_time_count_down") val adsTimeCountDown: Int?,
+    @SerializedName("interstitial_platform") val interstitialPlatform: String?,
+    @SerializedName("banner_platform") val bannerPlatform: String?,
+    @SerializedName("rewardedInterstitialBeta_platform") val rewardedInterstitialBetaPlatform: String?,
+    @SerializedName("rewarded_platform") val rewardedPlatform: String?,
+    @SerializedName("nativeAdvanced_platform") val nativeAdvancedPlatform: String?,
+    @SerializedName("appOpen_platform") val appOpenPlatform: String?,
+    @SerializedName("appId_platform") val appIdPlatform: String?,
     @SerializedName("ads") val ads: List<Ad>?,
     @SerializedName("streaming") val streaming: List<StreamingWrapper>?
 )

@@ -188,9 +188,11 @@ class LiveFragment : Fragment() {
     }
 
     private fun handleItemClick(item: HomeDisplayItem) {
+        val act = activity ?: return
+        if (act.isFinishing || act.isDestroyed) return
         val targetIntent = when (val original = item.originalObject) {
             is EventEntity -> {
-                Intent(context, LinksActivity::class.java).apply {
+                Intent(act, LinksActivity::class.java).apply {
                     putExtra("MATCH_TITLE", original.eventName)
                     putExtra("TOURNAMENT", item.subtitle)
                     putExtra("EVENT_ID", original.realEventId)
@@ -201,7 +203,7 @@ class LiveFragment : Fragment() {
             }
 
             is TournamentEntity -> {
-                Intent(context, EventActivity::class.java).apply {
+                Intent(act, EventActivity::class.java).apply {
                     putExtra("TOURNAMENT_ID", original.id)
                     putExtra("TOURNAMENT_NAME", original.name)
                     putExtra("TOURNAMENT_THUMB_URL", original.thumbUrl)
@@ -210,16 +212,18 @@ class LiveFragment : Fragment() {
             }
 
             else -> null
-        }
-        if (targetIntent != null) {
-            val act = activity ?: return
-            AdsHelper.getInstance(requireContext()).showAd_Mob_X_Inter_With_Time(act) {
-                startActivity(targetIntent)
-            }
+        } ?: return
+        AdsHelper.getInstance(act.applicationContext).showAd_Mob_X_Inter_With_Time(act) {
+            if (!isAdded) return@showAd_Mob_X_Inter_With_Time
+            val currentAct = activity ?: return@showAd_Mob_X_Inter_With_Time
+            if (currentAct.isFinishing || currentAct.isDestroyed) return@showAd_Mob_X_Inter_With_Time
+            currentAct.startActivity(targetIntent)
         }
     }
 
     private fun openTournamentActivity(category: String) {
+        val act = activity ?: return
+        if (act.isFinishing || act.isDestroyed) return
         AdsHelper.getInstance(requireContext()).showAd_Mob_X_Inter_With_Time(requireActivity()) {
             val intent = Intent(context, TournamentActivity::class.java)
             intent.putExtra("CATEGORY", category)

@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     ) { isGranted: Boolean ->
         // Handle result if necessary
     }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         getWindow().setFlags(
@@ -100,20 +101,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val ads = repository.getAllAds()
 
-            // Preload Interstitial
-            ads.find { it.adPlacement.equals("Interstitial", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@MainActivity).preloadAdADMOB_X_Inter(this@MainActivity, ad.adUnitId)
-                }
-            }
-
-            // 2. Preload Rewarded
-            ads.find { it.adPlacement.equals("Rewarded", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@MainActivity)
-                        .preloadRewardedAd(this@MainActivity, ad.adUnitId)
-                }
-            }
+            // Preload ads
+            AdsHelper.getInstance(this@MainActivity)
+                .preloadAdsByPlatform()
         }
     }
 
@@ -135,14 +125,14 @@ class MainActivity : AppCompatActivity() {
                                 progressBar.visibility = View.GONE
                                 return@collect
                             }
-                            
+
                             isUiRevealed = true
                             // Add a 2-second delay to ensure premium shimmer feel
                             delay(2000)
 
                             // Stop Shimmer
                             shimmerContainer.stopShimmer()
-                            
+
                             // Animate transition
                             shimmerContainer.animate()
                                 .alpha(0f)
@@ -151,9 +141,10 @@ class MainActivity : AppCompatActivity() {
                                     shimmerContainer.visibility = View.GONE
                                     checkNotificationPermission()
                                     // Gather AdMob GDPR consent smoothly in HomeDashboardActivity
-                                    AdsHelper.getInstance(this@MainActivity).gatherConsent(this@MainActivity) {
-                                        // Consent gathered or not required
-                                    }
+                                    AdsHelper.getInstance(this@MainActivity)
+                                        .gatherConsent(this@MainActivity) {
+                                            // Consent gathered or not required
+                                        }
                                     // Trigger In-App Review check after UI reveal
                                     lifecycleScope.launch {
                                         delay(5000) // Wait 5 seconds after reveal
@@ -165,20 +156,20 @@ class MainActivity : AppCompatActivity() {
                             bottomNavCard.alpha = 0f
                             viewPager.visibility = View.VISIBLE
                             bottomNavCard.visibility = View.VISIBLE
-                            
+
                             viewPager.animate()
                                 .alpha(1f)
                                 .translationYBy(-16f)
                                 .setDuration(400)
                                 .start()
-                            
+
                             bottomNavCard.animate()
                                 .alpha(1f)
                                 .setDuration(400)
                                 .start()
 
                             progressBar.visibility = View.GONE
-                            
+
                             // Initial selection when app first opens and config is ready
                             resetToFirstTab()
                         } else {
@@ -197,14 +188,20 @@ class MainActivity : AppCompatActivity() {
                         Pair(app, streaming)
                     }.collect { (app, streaming) ->
                         if (app != null) {
-                            DialogManager.checkAndShowDialog(this@MainActivity, app, streaming, false)
+                            DialogManager.checkAndShowDialog(
+                                this@MainActivity,
+                                app,
+                                streaming,
+                                false
+                            )
                         }
                     }
                 }
 
                 launch {
                     viewModel.showHighlights.collect { show ->
-                        val currentMenu = bottomNavigationView.menu.findItem(R.id.navigation_highlights)
+                        val currentMenu =
+                            bottomNavigationView.menu.findItem(R.id.navigation_highlights)
                         if (currentMenu.isVisible != show) {
                             currentMenu.isVisible = show
                             val adapter = viewPager.adapter as? MainPagerAdapter
@@ -242,7 +239,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-                
+
                 launch {
                     viewModel.showScore.collect { show ->
                         val currentMenu = bottomNavigationView.menu.findItem(R.id.navigation_score)
@@ -267,7 +264,7 @@ class MainActivity : AppCompatActivity() {
 
         val adapter = viewPager.adapter as? MainPagerAdapter ?: return
         val currentItemId = bottomNavigationView.selectedItemId
-        
+
         // Check if current item still exists in the active set
         val ids = mutableListOf<Int>()
         if (viewModel.showScore.value) ids.add(R.id.navigation_score)

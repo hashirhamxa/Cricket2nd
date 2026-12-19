@@ -52,9 +52,12 @@ class EventActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.text_category_title).text = tournamentName
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener {
-            AdsHelper.getInstance(this@EventActivity)
+            if (isFinishing || isDestroyed) return@setOnClickListener
+            AdsHelper.getInstance(applicationContext)
                 .showAd_Mob_X_Inter_With_Time(this@EventActivity) {
-                    finish()
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
                 }
         }
 
@@ -70,11 +73,13 @@ class EventActivity : AppCompatActivity() {
                 launch {
                     if (isHighlightsMode) {
                         viewModel.highlightEvents.collectLatest { events ->
-                            rvEvents.adapter = EventAdapter(events, tournamentName, true, tournamentThumbUrl)
+                            rvEvents.adapter =
+                                EventAdapter(events, tournamentName, true, tournamentThumbUrl)
                         }
                     } else {
                         viewModel.events.collectLatest { events ->
-                            rvEvents.adapter = EventAdapter(events, tournamentName, false, tournamentThumbUrl)
+                            rvEvents.adapter =
+                                EventAdapter(events, tournamentName, false, tournamentThumbUrl)
                         }
                     }
                 }
@@ -104,24 +109,26 @@ class EventActivity : AppCompatActivity() {
             // 1. Banner Ad
             ads.find { it.adPlacement.equals("Banner", ignoreCase = true) }?.let { ad ->
                 if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    val adContainer = findViewById<android.widget.RelativeLayout>(R.id.ad_container_tournament)
-                    AdsHelper.getInstance(this@EventActivity).loadAdaptiveADMOB_X_Banner(this@EventActivity, adContainer, ad.adUnitId)
+                    val adContainer =
+                        findViewById<android.widget.RelativeLayout>(R.id.ad_container_tournament)
+                    AdsHelper.getInstance(this@EventActivity)
+                        .loadAdaptiveADMOB_X_Banner(this@EventActivity, adContainer, ad.adUnitId)
                 }
             }
 
-            // Preload Interstitial
-            ads.find { it.adPlacement.equals("Interstitial", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@EventActivity).preloadAdADMOB_X_Inter(this@EventActivity, ad.adUnitId)
-                }
-            }
+            // Preload ads
+            AdsHelper.getInstance(this@EventActivity)
+                .preloadAdsByPlatform()
         }
     }
 
     override fun onBackPressed() {
-        AdsHelper.getInstance(this@EventActivity)
+        if (isFinishing || isDestroyed) return
+        AdsHelper.getInstance(applicationContext)
             .showAd_Mob_X_Inter_With_Time(this@EventActivity) {
-            super.onBackPressed()
-        }
+                if (!isFinishing && !isDestroyed) {
+                    super.onBackPressed()
+                }
+            }
     }
 }

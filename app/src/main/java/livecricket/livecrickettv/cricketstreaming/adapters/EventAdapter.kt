@@ -3,6 +3,8 @@ package livecricket.livecrickettv.cricketstreaming.adapters
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,15 +13,12 @@ import android.widget.TextView
 import androidx.appcompat.widget.AppCompatButton
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import livecricket.livecrickettv.cricketstreaming.database.EventEntity
 import livecricket.livecrickettv.cricketstreaming.R
 import livecricket.livecrickettv.cricketstreaming.activities.LinksActivity
 import livecricket.livecrickettv.cricketstreaming.ads.AdsHelper
-import livecricket.livecrickettv.cricketstreaming.utilities.Utils
-
-import android.os.Handler
-import android.os.Looper
+import livecricket.livecrickettv.cricketstreaming.database.EventEntity
 import livecricket.livecrickettv.cricketstreaming.utilities.TimeUtils
+import livecricket.livecrickettv.cricketstreaming.utilities.Utils
 
 class EventAdapter(
     private val items: List<EventEntity>,
@@ -78,18 +77,18 @@ class EventAdapter(
 
         holder.tournamentName.text = tournamentName
         holder.matchTitle.text = item.eventName
-        
+
         if (!isHighlightsMode) {
             val startDate = TimeUtils.parseUtcToLocal(item.startTime)
             if (startDate != null && !TimeUtils.isEventLive(startDate)) {
                 // Event is Upcoming
                 holder.statusMain.visibility = View.GONE
                 holder.liveBadge.visibility = View.GONE
-                
+
                 holder.btnAction.text = "DETAILS"
                 holder.btnAction.setBackgroundResource(R.drawable.bg_button_details)
                 holder.btnAction.setTextColor(Color.WHITE)
-                
+
                 holder.startingInText.visibility = View.VISIBLE
                 holder.countdownText.text = TimeUtils.getCountdownString(startDate)
                 holder.countdownText.visibility = View.VISIBLE
@@ -98,7 +97,7 @@ class EventAdapter(
                 holder.statusMain.visibility = View.VISIBLE
                 holder.statusMain.text = "LIVE NOW"
                 holder.liveBadge.visibility = View.VISIBLE
-                
+
                 holder.badgeText.text = "LIVE"
                 holder.liveBadge.setBackgroundResource(R.drawable.bg_badge_live_red)
                 holder.liveDot?.let { Utils.animateLiveDot(it) }
@@ -106,7 +105,7 @@ class EventAdapter(
                 holder.btnAction.text = "WATCH NOW"
                 holder.btnAction.setBackgroundResource(R.drawable.bg_button_watch_now)
                 holder.btnAction.setTextColor(Color.BLACK)
-                
+
                 holder.startingInText.visibility = View.GONE
                 holder.countdownText.visibility = View.GONE
             }
@@ -132,13 +131,16 @@ class EventAdapter(
             }
             val act = it.context as? Activity
             if (act != null) {
-                AdsHelper.getInstance(it.context).showAd_Mob_X_Inter_With_Time(act) {
-                    it.context.startActivity(intent)
+                if (act.isFinishing || act.isDestroyed) return@setOnClickListener
+                AdsHelper.getInstance(act.applicationContext).showAd_Mob_X_Inter_With_Time(act) {
+                    if (act.isFinishing || act.isDestroyed) return@showAd_Mob_X_Inter_With_Time
+                    act.startActivity(intent)
                 }
             } else {
                 it.context.startActivity(intent)
-            }        }
-        
+            }
+        }
+
         holder.btnAction.setOnClickListener {
             holder.container.performClick()
         }

@@ -39,31 +39,63 @@ import com.unity3d.ads.IUnityAdsLoadListener;
 import com.unity3d.ads.IUnityAdsShowListener;
 import com.unity3d.ads.UnityAds;
 
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import livecricket.livecrickettv.cricketstreaming.BuildConfig;
 import livecricket.livecrickettv.cricketstreaming.R;
+import livecricket.livecrickettv.cricketstreaming.database.AdEntity;
+import livecricket.livecrickettv.cricketstreaming.database.AppDatabase;
+import livecricket.livecrickettv.cricketstreaming.database.AppEntity;
 
 
 public class AdsHelper {
-    private static final String TAG = "AdsHelper";
+    private static final String TAG = "AdsHandler";
     private static final long AD_EXPIRATION_MS = 4 * 3600 * 1000L; // 4 hours
 
     private static AdsHelper instance;
     private final Context appContext;
     private final AdTimeManager adTimeManager;
-    private final AdsSPGetSet appSPGetSet;
+    private final AdsSPGetSet adsSPGetSet;
 
     // Interstitial State
-    private InterstitialAd interstitialAd = null;
-    private boolean isInterstitialLoading = false;
-    private long interstitialLoadTime = 0;
-    private String lastInterstitialAdUnitId = null;
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private volatile AppEntity appEntity = null;
+    private volatile List<AdEntity> adEntityList = null;
 
-    // Rewarded State
+    // AdMob Interstitial State
+    private InterstitialAd interstitialAd = null;
+    private volatile boolean isInterstitialLoading = false;
+    private long interstitialLoadTime = 0;
+
+    // AdMob Rewarded State
     private RewardedAd rewardedAd = null;
-    private boolean isRewardedLoading = false;
+    private volatile boolean isRewardedLoading = false;
     private long rewardedLoadTime = 0;
-    private String lastRewardedAdUnitId = null;
-    private boolean isRewardedAdShownInSession = false;
+    private volatile boolean isRewardedAdShownInSession = false;
+
+    // Unity Interstitial State
+    private volatile boolean unityInterstitialLoaded = false;
+    private volatile boolean isUnityInterstitialLoading = false;
+    private long unityInterstitialLoadTime = 0;
+
+    // Unity Rewarded State
+    private volatile boolean unityRewardedLoaded = false;
+    private volatile boolean isUnityRewardedLoading = false;
+    private long unityRewardedLoadTime = 0;
+
+    private volatile boolean isUnityInitialized = false;
+    private volatile boolean isUnityInitializing = false;
+
+    private static final long RETRY_DELAY_MS = 3000L;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean interRetried = false;
+    private boolean rewardedRetried = false;
+    private boolean unityInitRetried = false;
+    private String lastInterPlatform = null;
+    private String lastRewardedPlatform = null;
 
     public static boolean interAdShowing = false;
 
@@ -71,7 +103,8 @@ public class AdsHelper {
     private AdsHelper(Context context) {
         this.appContext = context.getApplicationContext();
         this.adTimeManager = new AdTimeManager(context);
-        this.appSPGetSet = new AdsSPGetSet();
+        this.adsSPGetSet = new AdsSPGetSet();
+        refreshCache();
     }
 
     // Singleton getInstance method
@@ -83,7 +116,7 @@ public class AdsHelper {
     }
 
     public void setAdInterval(Integer seconds) {
-        if (adTimeManager != null) {
+        if (adTimeManager != null && seconds != null) {
             adTimeManager.setAdIntervalInSeconds(seconds);
         }
     }
@@ -154,6 +187,154 @@ public class AdsHelper {
     }
 
     // =========================================================================
+    // CONFIG & PLATFORM HELPERS
+    // =========================================================================
+
+    public void refreshCache() {
+        refreshCache(null);
+    }
+
+    public void refreshCache(Runnable onComplete) {
+        dbExecutor.execute(() -> {
+            try {
+                AppEntity app = AppDatabase.Companion.getDatabase(appContext).appDao().getAppSync();
+                List<AdEntity> ads = AppDatabase.Companion.getDatabase(appContext).appDao().getAllAdsSync();
+                if (app != null) {
+                    appEntity = app;
+                }
+                if (ads != null) {
+                    adEntityList = ads;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error refreshing ads cache from database", e);
+            } finally {
+                if (onComplete != null) {
+                    new Handler(Looper.getMainLooper()).post(onComplete);
+                }
+            }
+        });
+    }
+
+    public void updateCache(AppEntity app, List<AdEntity> ads) {
+        if (app != null) {
+            this.appEntity = app;
+        }
+        if (ads != null) {
+            this.adEntityList = ads;
+        }
+        mainHandler.post(() -> {
+            applyPlatformConfig();
+            preloadAdsByPlatform();
+        });
+    }
+
+    private String getInterstitialPlatform() {
+        AppEntity app = appEntity;
+        if (app != null && app.getInterstitialPlatform() != null) {
+            String p = app.getInterstitialPlatform().trim().toLowerCase();
+            if (p.equals("unity") || p.equals("admob") || p.equals("google")) {
+                return p.equals("unity") ? "unity" : "admob";
+            }
+        }
+        if (app == null) {
+            refreshCache();
+        }
+        return "admob";
+    }
+
+    private String getRewardedPlatform() {
+        AppEntity app = appEntity;
+        if (app != null && app.getRewardedPlatform() != null) {
+            String p = app.getRewardedPlatform().trim().toLowerCase();
+            if (p.equals("unity") || p.equals("admob") || p.equals("google")) {
+                return p.equals("unity") ? "unity" : "admob";
+            }
+        }
+        if (app == null) {
+            refreshCache();
+        }
+        return "admob";
+    }
+
+    private List<AdEntity> getAdEntityList() {
+        List<AdEntity> ads = adEntityList;
+        if (ads == null) {
+            refreshCache();
+            return Collections.emptyList();
+        }
+        return ads;
+    }
+
+    private String getAdUnitId(String platform, String placement) {
+        for (AdEntity ad : getAdEntityList()) {
+            String p = ad.getPlatform();
+            boolean match = "unity".equals(platform)
+                    ? "unity".equalsIgnoreCase(p)
+                    : ("google".equalsIgnoreCase(p) || "admob".equalsIgnoreCase(p));
+            String id = ad.getAdUnitId();
+            if (match && placement.equalsIgnoreCase(ad.getAdPlacement()) && id != null && !id.trim().isEmpty()) {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    private void applyPlatformConfig() {
+        String inter = getInterstitialPlatform();
+        String rew = getRewardedPlatform();
+
+        if (lastInterPlatform != null && !lastInterPlatform.equals(inter)) {
+            Log.d(TAG, "Interstitial platform changed " + lastInterPlatform + " -> " + inter);
+            interstitialAd = null;
+            unityInterstitialLoaded = false;
+            interRetried = false;
+        }
+        if (lastRewardedPlatform != null && !lastRewardedPlatform.equals(rew)) {
+            Log.d(TAG, "Rewarded platform changed " + lastRewardedPlatform + " -> " + rew);
+            rewardedAd = null;
+            unityRewardedLoaded = false;
+            rewardedRetried = false;
+        }
+        lastInterPlatform = inter;
+        lastRewardedPlatform = rew;
+    }
+
+    public void ensureUnityInitialized(Context context) {
+        if (isUnityInitialized || isUnityInitializing) return;
+        isUnityInitializing = true;
+        try {
+            String unityGameId = getAdUnitId("unity", "appId");
+            if (unityGameId == null) unityGameId = "800494256";
+            final String finalGameId = unityGameId;
+            boolean testMode = BuildConfig.DEBUG;
+            Context initContext = context != null ? context.getApplicationContext() : appContext;
+            UnityAds.initialize(initContext, finalGameId, testMode, new IUnityAdsInitializationListener() {
+                @Override
+                public void onInitializationComplete() {
+                    isUnityInitializing = false;
+                    isUnityInitialized = true;
+                    unityInitRetried = false;
+                    Log.d(TAG, "Unity Ads initialized successfully with Game ID: " + finalGameId);
+                    preloadAdsByPlatform();
+                }
+
+                @Override
+                public void onInitializationFailed(UnityAds.UnityAdsInitializationError error, String message) {
+                    isUnityInitializing = false;
+                    Log.e(TAG, "Unity Ads initialization failed: " + error + " - " + message);
+                    if (!unityInitRetried) {
+                        unityInitRetried = true;
+                        mainHandler.postDelayed(AdsHelper.this::preloadAdsByPlatform, RETRY_DELAY_MS);
+                    }
+                }
+            });
+        } catch (Exception e) {
+            isUnityInitializing = false;
+            Log.e(TAG, "Failed to initialize Unity Ads", e);
+        }
+    }
+
+    // =========================================================================
     // INTERSTITIAL ADS
     // =========================================================================
 
@@ -161,8 +342,19 @@ public class AdsHelper {
         if (interstitialAd == null) return false;
         long timeSinceLoad = System.currentTimeMillis() - interstitialLoadTime;
         if (timeSinceLoad >= AD_EXPIRATION_MS) {
-            Log.d(TAG, "Cached Interstitial expired (>4h). Discarding.");
+            Log.d(TAG, "Cached AdMob Interstitial expired (>4h). Discarding.");
             interstitialAd = null;
+            return false;
+        }
+        return true;
+    }
+
+    public boolean isUnityInterstitialAvailable() {
+        if (!isUnityInitialized || !unityInterstitialLoaded) return false;
+        long timeSinceLoad = System.currentTimeMillis() - unityInterstitialLoadTime;
+        if (timeSinceLoad >= AD_EXPIRATION_MS) {
+            Log.d(TAG, "Cached Unity Interstitial expired (>4h). Discarding.");
+            unityInterstitialLoaded = false;
             return false;
         }
         return true;
@@ -176,37 +368,118 @@ public class AdsHelper {
             return;
         }
 
-        this.lastInterstitialAdUnitId = adUnitId;
-
         if (isInterstitialLoading) {
-            Log.d(TAG, "Interstitial is already loading. Skipping duplicate request.");
+            Log.d(TAG, "AdMob Interstitial is already loading. Skipping duplicate request.");
             return;
         }
         if (isInterstitialAvailable()) {
-            Log.d(TAG, "Valid Interstitial already cached. Skipping request.");
+            Log.d(TAG, "Valid AdMob Interstitial already cached. Skipping request.");
             return;
         }
 
         isInterstitialLoading = true;
+        Log.d(TAG, "Preloading AdMob Interstitial with Unit ID: " + adUnitId);
         AdRequest adRequest = new AdRequest.Builder().build();
 
-        // Use application context to avoid activity leaks during async load
         InterstitialAd.load(appContext, adUnitId, adRequest, new InterstitialAdLoadCallback() {
             @Override
             public void onAdLoaded(@NonNull InterstitialAd ad) {
                 isInterstitialLoading = false;
                 interstitialAd = ad;
                 interstitialLoadTime = System.currentTimeMillis();
-                Log.d(TAG, "Interstitial Ad Loaded successfully at " + interstitialLoadTime);
+                interRetried = false;
+                Log.d(TAG, "AdMob Interstitial Ad Loaded successfully for Unit ID '" + adUnitId + "' at " + interstitialLoadTime);
             }
 
             @Override
             public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                 isInterstitialLoading = false;
                 interstitialAd = null;
-                Log.e(TAG, "Interstitial Ad failed to load: " + loadAdError.getMessage());
+                Log.e(TAG, "AdMob Interstitial Ad failed to load for Unit ID '" + adUnitId + "': " + loadAdError.getMessage());
+                scheduleInterstitialRetry();
             }
         });
+    }
+
+    public void preloadUnityInterstitial(Context context) {
+        if (BuildConfig.DEBUG) return;
+        if (isUnityInterstitialLoading || isUnityInterstitialAvailable()) return;
+        if (!isUnityInitialized) {
+            ensureUnityInitialized(context);
+            return; // preloadAdsByPlatform() is re-run when init completes
+        }
+
+        String placementId = getAdUnitId("unity", "interstitial");
+        if (placementId == null) placementId = "Interstitial_Android";
+
+        final String finalPlacementId = placementId;
+        Log.d(TAG, "Preloading Unity Interstitial with Placement ID / Key: " + finalPlacementId);
+        isUnityInterstitialLoading = true;
+        UnityAds.load(finalPlacementId, new IUnityAdsLoadListener() {
+            @Override
+            public void onUnityAdsAdLoaded(String placementId) {
+                isUnityInterstitialLoading = false;
+                unityInterstitialLoaded = true;
+                unityInterstitialLoadTime = System.currentTimeMillis();
+                interRetried = false;
+                Log.d(TAG, "Unity Interstitial loaded successfully for Placement ID: " + placementId);
+            }
+
+            @Override
+            public void onUnityAdsFailedToLoad(String placementId, UnityAds.UnityAdsLoadError error, String message) {
+                isUnityInterstitialLoading = false;
+                unityInterstitialLoaded = false;
+                Log.e(TAG, "Unity Interstitial failed to load for Placement ID / Key '" + placementId + "': " + error + " - " + message);
+                scheduleInterstitialRetry();
+            }
+        });
+    }
+
+    public void preloadAdsByPlatform() {
+        refreshCache(() -> {
+            applyPlatformConfig();
+            interRetried = false;
+            rewardedRetried = false;
+            preloadInterstitial();
+            if (!isRewardedAdShownInSession) preloadRewarded();
+        });
+    }
+
+    private void preloadInterstitial() {
+        if ("unity".equals(getInterstitialPlatform())) {
+            preloadUnityInterstitial(appContext);
+        } else {
+            preloadAdADMOB_X_Inter(appContext, getAdUnitId("admob", "interstitial"));
+        }
+    }
+
+    private void preloadRewarded() {
+        if (isRewardedAdShownInSession) return;
+        if ("unity".equals(getRewardedPlatform())) {
+            preloadUnityRewarded(appContext);
+        } else {
+            preloadRewardedAd(appContext, getAdUnitId("admob", "rewarded"));
+        }
+    }
+
+    private void scheduleInterstitialRetry() {
+        if (interRetried) return;
+        interRetried = true;
+        mainHandler.postDelayed(this::preloadInterstitial, RETRY_DELAY_MS);
+    }
+
+    private void scheduleRewardedRetry() {
+        if (rewardedRetried || isRewardedAdShownInSession) return;
+        rewardedRetried = true;
+        mainHandler.postDelayed(this::preloadRewarded, RETRY_DELAY_MS);
+    }
+
+    public void showInterstitialAdWithTimer(Activity activity) {
+        showRewardedOrInterstitialAd(activity, null);
+    }
+
+    public void showInterstitialAdWithTimer(Activity activity, Runnable onAdClosed) {
+        showRewardedOrInterstitialAd(activity, onAdClosed);
     }
 
     public void showAd_Mob_X_Inter_With_Time(Activity activity) {
@@ -225,7 +498,7 @@ public class AdsHelper {
      * Priority Ad Method:
      * Shows 1 Rewarded Ad per session if available.
      * If Rewarded Ad is unavailable, already shown this session, or fails to show,
-     * falls back to Interstitial Ad.
+     * falls back to Interstitial Ad on the configured platform.
      */
     public void showRewardedOrInterstitialAd(Activity activity, Runnable onAdClosed) {
         Runnable safeCallback = new Runnable() {
@@ -252,7 +525,7 @@ public class AdsHelper {
             return;
         }
 
-        boolean isFirstAd = appSPGetSet.getAddFirstTimeSP(activity);
+        boolean isFirstAd = adsSPGetSet.getAddFirstTimeSP(activity);
         boolean canShowByTimer = adTimeManager.canShowAd();
 
         if (!isFirstAd && !canShowByTimer) {
@@ -260,99 +533,110 @@ public class AdsHelper {
             return;
         }
 
-        // Check if Rewarded Ad should be shown first (max 1 per session)
-        if (!isRewardedAdShownInSession && isRewardedAvailable()) {
-            RewardedAd adToShow = rewardedAd;
-            rewardedAd = null; // Consume ad immediately
-
-            adToShow.setFullScreenContentCallback(new FullScreenContentCallback() {
-                @Override
-                public void onAdDismissedFullScreenContent() {
-                    Log.d(TAG, "Rewarded ad dismissed.");
-                    interAdShowing = false;
-                    isRewardedAdShownInSession = true;
-                    appSPGetSet.setRewardAdShownSP(activity, true);
-                    adTimeManager.setLastAdShownTime(System.currentTimeMillis());
-                    appSPGetSet.setAddFirstTimeSP(activity, false);
-                    safeCallback.run();
-
-                    // Preload interstitial for subsequent ad triggers in this session
-                    if (lastInterstitialAdUnitId != null) {
-                        preloadAdADMOB_X_Inter(activity, lastInterstitialAdUnitId);
-                    }
-                }
-
-                @Override
-                public void onAdFailedToShowFullScreenContent(@NonNull com.google.android.gms.ads.AdError adError) {
-                    Log.e(TAG, "Rewarded ad failed to show: " + adError.getMessage() + ". Falling back to Interstitial.");
-                    interAdShowing = false;
-                    isRewardedAdShownInSession = true;
-                    showInterstitialFallback(activity, safeCallback);
-                }
-
-                @Override
-                public void onAdShowedFullScreenContent() {
-                    Log.d(TAG, "Rewarded ad shown.");
-                    interAdShowing = true;
-                }
-            });
-
-            adToShow.show(activity, rewardItem -> {
-                Log.d(TAG, "User completed rewarded ad.");
-            });
-            return;
+        if (!isRewardedAdShownInSession) {
+            boolean unity = "unity".equals(getRewardedPlatform());
+            if (unity ? isUnityRewardedAvailable() : isRewardedAvailable()) {
+                if (unity) showUnityRewarded(activity, safeCallback);
+                else showAdMobRewarded(activity, safeCallback);
+                return;
+            }
         }
-
-        // Fallback to Interstitial Ad
-        showInterstitialFallback(activity, safeCallback);
+        showInterstitial(activity, safeCallback);
     }
 
-    private void showInterstitialFallback(Activity activity, Runnable safeCallback) {
+    private void showInterstitial(Activity activity, Runnable cb) {
+        boolean unity = "unity".equals(getInterstitialPlatform());
+        if (unity ? isUnityInterstitialAvailable() : isInterstitialAvailable()) {
+            if (unity) showUnityInterstitial(activity, cb);
+            else showAdMobInterstitial(activity, cb);
+        } else {
+            cb.run();
+            preloadAdsByPlatform();
+        }
+    }
+
+    private void showAdMobInterstitial(Activity activity, Runnable safeCallback) {
         if (!isInterstitialAvailable()) {
-            Log.d(TAG, "Interstitial ad not ready or expired.");
+            Log.d(TAG, "AdMob Interstitial not ready.");
             safeCallback.run();
-            if (lastInterstitialAdUnitId != null) {
-                preloadAdADMOB_X_Inter(activity, lastInterstitialAdUnitId);
-            }
+            preloadAdsByPlatform();
             return;
         }
 
         InterstitialAd adToShow = interstitialAd;
-        interstitialAd = null; // Consume ad immediately
+        interstitialAd = null;
 
         adToShow.setFullScreenContentCallback(new FullScreenContentCallback() {
             @Override
             public void onAdDismissedFullScreenContent() {
-                Log.d(TAG, "Interstitial dismissed.");
+                Log.d(TAG, "AdMob Interstitial dismissed.");
                 interAdShowing = false;
                 adTimeManager.setLastAdShownTime(System.currentTimeMillis());
-                appSPGetSet.setAddFirstTimeSP(activity, false);
+                adsSPGetSet.setAddFirstTimeSP(activity, false);
                 safeCallback.run();
-
-                if (lastInterstitialAdUnitId != null) {
-                    preloadAdADMOB_X_Inter(activity, lastInterstitialAdUnitId);
-                }
+                preloadAdsByPlatform();
             }
 
             @Override
             public void onAdFailedToShowFullScreenContent(@NonNull com.google.android.gms.ads.AdError adError) {
-                Log.e(TAG, "Interstitial failed to show: " + adError.getMessage());
+                Log.e(TAG, "AdMob Interstitial failed to show: " + adError.getMessage());
                 interAdShowing = false;
                 safeCallback.run();
-
-                if (lastInterstitialAdUnitId != null) {
-                    preloadAdADMOB_X_Inter(activity, lastInterstitialAdUnitId);
-                }
+                preloadAdsByPlatform();
             }
 
             @Override
             public void onAdShowedFullScreenContent() {
-                Log.d(TAG, "Interstitial shown.");
                 interAdShowing = true;
             }
         });
 
         adToShow.show(activity);
+    }
+
+    private void showUnityInterstitial(Activity activity, Runnable safeCallback) {
+        if (!isUnityInitialized || !isUnityInterstitialAvailable()) {
+            Log.d(TAG, "Unity Interstitial not ready.");
+            safeCallback.run();
+            preloadAdsByPlatform();
+            return;
+        }
+
+        unityInterstitialLoaded = false;
+        try {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } catch (Exception ignored) {}
+
+        String placementId = getAdUnitId("unity", "interstitial");
+        if (placementId == null) placementId = "Interstitial_Android";
+
+        UnityAds.show(activity, placementId, new IUnityAdsShowListener() {
+            @Override
+            public void onUnityAdsShowComplete(String placementId, UnityAds.UnityAdsShowCompletionState state) {
+                Log.d(TAG, "Unity Interstitial shown and completed.");
+                interAdShowing = false;
+                adTimeManager.setLastAdShownTime(System.currentTimeMillis());
+                adsSPGetSet.setAddFirstTimeSP(activity, false);
+                safeCallback.run();
+                preloadAdsByPlatform();
+            }
+
+            @Override
+            public void onUnityAdsShowFailure(String placementId, UnityAds.UnityAdsShowError error, String message) {
+                Log.e(TAG, "Unity Interstitial failed to show: " + error + " - " + message);
+                interAdShowing = false;
+                safeCallback.run();
+                preloadAdsByPlatform();
+            }
+
+            @Override
+            public void onUnityAdsShowStart(String placementId) {
+                interAdShowing = true;
+            }
+
+            @Override
+            public void onUnityAdsShowClick(String placementId) {}
+        });
     }
 
     // =========================================================================
@@ -363,8 +647,19 @@ public class AdsHelper {
         if (rewardedAd == null) return false;
         long timeSinceLoad = System.currentTimeMillis() - rewardedLoadTime;
         if (timeSinceLoad >= AD_EXPIRATION_MS) {
-            Log.d(TAG, "Cached Rewarded expired (>4h). Discarding.");
+            Log.d(TAG, "Cached AdMob Rewarded expired (>4h). Discarding.");
             rewardedAd = null;
+            return false;
+        }
+        return true;
+    }
+
+    public boolean isUnityRewardedAvailable() {
+        if (!isUnityInitialized || !unityRewardedLoaded) return false;
+        long timeSinceLoad = System.currentTimeMillis() - unityRewardedLoadTime;
+        if (timeSinceLoad >= AD_EXPIRATION_MS) {
+            Log.d(TAG, "Cached Unity Rewarded expired (>4h). Discarding.");
+            unityRewardedLoaded = false;
             return false;
         }
         return true;
@@ -382,18 +677,17 @@ public class AdsHelper {
             return;
         }
 
-        this.lastRewardedAdUnitId = adUnitId;
-
         if (isRewardedLoading) {
-            Log.d(TAG, "Rewarded ad is already loading. Skipping duplicate request.");
+            Log.d(TAG, "AdMob Rewarded is already loading. Skipping duplicate request.");
             return;
         }
         if (isRewardedAvailable()) {
-            Log.d(TAG, "Valid Rewarded ad already present in memory. Skipping request.");
+            Log.d(TAG, "Valid AdMob Rewarded already present in memory. Skipping request.");
             return;
         }
 
         isRewardedLoading = true;
+        Log.d(TAG, "Preloading AdMob Rewarded with Unit ID: " + adUnitId);
         AdRequest adRequest = new AdRequest.Builder().build();
 
         RewardedAd.load(appContext, adUnitId, adRequest, new RewardedAdLoadCallback() {
@@ -402,18 +696,141 @@ public class AdsHelper {
                 isRewardedLoading = false;
                 rewardedAd = ad;
                 rewardedLoadTime = System.currentTimeMillis();
-                Log.d(TAG, "Rewarded Ad Loaded successfully at " + rewardedLoadTime);
+                rewardedRetried = false;
+                Log.d(TAG, "AdMob Rewarded Ad Loaded successfully for Unit ID '" + adUnitId + "' at " + rewardedLoadTime);
             }
 
             @Override
             public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                 isRewardedLoading = false;
                 rewardedAd = null;
-                Log.e(TAG, "Rewarded Ad failed to load: " + loadAdError.getMessage() + ". Preloading Interstitial fallback.");
-                if (lastInterstitialAdUnitId != null) {
-                    preloadAdADMOB_X_Inter(appContext, lastInterstitialAdUnitId);
-                }
+                Log.e(TAG, "AdMob Rewarded Ad failed to load for Unit ID '" + adUnitId + "': " + loadAdError.getMessage());
+                scheduleRewardedRetry();
             }
+        });
+    }
+
+    public void preloadUnityRewarded(Context context) {
+        if (BuildConfig.DEBUG) return;
+        if (isRewardedAdShownInSession) return;
+        if (isUnityRewardedLoading || isUnityRewardedAvailable()) return;
+        if (!isUnityInitialized) {
+            ensureUnityInitialized(context);
+            return; // preloadAdsByPlatform() is re-run when init completes
+        }
+
+        String placementId = getAdUnitId("unity", "rewarded");
+        if (placementId != null) {
+            Log.d(TAG, "Unity Reward Placement ID from db: " + placementId);
+        } else {
+            placementId = "Rewarded_Android";
+        }
+
+        final String finalPlacementId = placementId;
+        Log.d(TAG, "Preloading Unity Rewarded with Placement ID / Key: " + finalPlacementId);
+        isUnityRewardedLoading = true;
+        UnityAds.load(finalPlacementId, new IUnityAdsLoadListener() {
+            @Override
+            public void onUnityAdsAdLoaded(String placementId) {
+                isUnityRewardedLoading = false;
+                unityRewardedLoaded = true;
+                unityRewardedLoadTime = System.currentTimeMillis();
+                rewardedRetried = false;
+                Log.d(TAG, "Unity Rewarded loaded successfully for Placement ID: " + placementId);
+            }
+
+            @Override
+            public void onUnityAdsFailedToLoad(String placementId, UnityAds.UnityAdsLoadError error, String message) {
+                isUnityRewardedLoading = false;
+                unityRewardedLoaded = false;
+                Log.e(TAG, "Unity Rewarded failed to load for Placement ID / Key '" + placementId + "': " + error + " - " + message);
+                scheduleRewardedRetry();
+            }
+        });
+    }
+
+    private void showAdMobRewarded(Activity activity, Runnable safeCallback) {
+        if (!isRewardedAvailable()) {
+            Log.d(TAG, "AdMob Rewarded not ready.");
+            showInterstitial(activity, safeCallback);
+            return;
+        }
+
+        RewardedAd adToShow = rewardedAd;
+        rewardedAd = null;
+
+        adToShow.setFullScreenContentCallback(new FullScreenContentCallback() {
+            @Override
+            public void onAdDismissedFullScreenContent() {
+                Log.d(TAG, "AdMob Rewarded dismissed.");
+                interAdShowing = false;
+                adsSPGetSet.setRewardAdShownSP(activity, true);
+                adTimeManager.setLastAdShownTime(System.currentTimeMillis());
+                adsSPGetSet.setAddFirstTimeSP(activity, false);
+                safeCallback.run();
+                preloadAdsByPlatform();
+            }
+
+            @Override
+            public void onAdFailedToShowFullScreenContent(@NonNull com.google.android.gms.ads.AdError adError) {
+                Log.e(TAG, "AdMob Rewarded failed to show: " + adError.getMessage());
+                interAdShowing = false;
+                showInterstitial(activity, safeCallback);
+            }
+
+            @Override
+            public void onAdShowedFullScreenContent() {
+                interAdShowing = true;
+                isRewardedAdShownInSession = true;
+            }
+        });
+
+        adToShow.show(activity, rewardItem -> {
+            Log.d(TAG, "User completed AdMob rewarded ad.");
+        });
+    }
+
+    private void showUnityRewarded(Activity activity, Runnable safeCallback) {
+        if (!isUnityInitialized || !isUnityRewardedAvailable()) {
+            Log.d(TAG, "Unity Rewarded not ready.");
+            showInterstitial(activity, safeCallback);
+            return;
+        }
+
+        unityRewardedLoaded = false;
+
+        String placementId = getAdUnitId("unity", "rewarded");
+        if (placementId == null) placementId = "Rewarded_Android";
+
+        UnityAds.show(activity, placementId, new IUnityAdsShowListener() {
+            @Override
+            public void onUnityAdsShowComplete(String placementId, UnityAds.UnityAdsShowCompletionState state) {
+                Log.d(TAG, "Unity Rewarded completed with state: " + state);
+                interAdShowing = false;
+                if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
+                    adsSPGetSet.setRewardAdShownSP(activity, true);
+                }
+                adTimeManager.setLastAdShownTime(System.currentTimeMillis());
+                adsSPGetSet.setAddFirstTimeSP(activity, false);
+                safeCallback.run();
+                preloadAdsByPlatform();
+            }
+
+            @Override
+            public void onUnityAdsShowFailure(String placementId, UnityAds.UnityAdsShowError error, String message) {
+                Log.e(TAG, "Unity Rewarded failed to show: " + error + " - " + message);
+                interAdShowing = false;
+                showInterstitial(activity, safeCallback);
+            }
+
+            @Override
+            public void onUnityAdsShowStart(String placementId) {
+                interAdShowing = true;
+                isRewardedAdShownInSession = true;
+            }
+
+            @Override
+            public void onUnityAdsShowClick(String placementId) {}
         });
     }
 
@@ -427,42 +844,62 @@ public class AdsHelper {
             return;
         }
 
-        if (!isRewardedAvailable()) {
-            Log.d(TAG, "Rewarded ad not available.");
-            if (onDismissed != null) onDismissed.run();
-            return;
+        if ("unity".equals(getRewardedPlatform())) {
+            if (isUnityInitialized && isUnityRewardedAvailable()) {
+                unityRewardedLoaded = false;
+                String placementId = getAdUnitId("unity", "rewarded");
+                if (placementId == null) placementId = "Rewarded_Android";
+
+                UnityAds.show(activity, placementId, new IUnityAdsShowListener() {
+                    @Override public void onUnityAdsShowStart(String id) {
+                        isRewardedAdShownInSession = true;
+                    }
+                    @Override public void onUnityAdsShowComplete(String id, UnityAds.UnityAdsShowCompletionState state) {
+                        adTimeManager.setLastAdShownTime(System.currentTimeMillis());
+                        if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED && onRewarded != null) onRewarded.run();
+                        if (onDismissed != null) onDismissed.run();
+                        preloadAdsByPlatform();
+                    }
+                    @Override public void onUnityAdsShowFailure(String id, UnityAds.UnityAdsShowError error, String message) {
+                        if (onDismissed != null) onDismissed.run();
+                        preloadAdsByPlatform();
+                    }
+                    @Override public void onUnityAdsShowClick(String id) {}
+                });
+            } else {
+                Log.d(TAG, "No rewarded ads available for explicit showRewardedAd.");
+                if (onDismissed != null) onDismissed.run();
+            }
+        } else {
+            if (isRewardedAvailable()) {
+                RewardedAd adToShow = rewardedAd;
+                rewardedAd = null;
+
+                adToShow.setFullScreenContentCallback(new FullScreenContentCallback() {
+                    @Override
+                    public void onAdDismissedFullScreenContent() {
+                        adTimeManager.setLastAdShownTime(System.currentTimeMillis());
+                        if (onDismissed != null) onDismissed.run();
+                    }
+
+                    @Override
+                    public void onAdFailedToShowFullScreenContent(@NonNull com.google.android.gms.ads.AdError adError) {
+                        if (onDismissed != null) onDismissed.run();
+                    }
+
+                    @Override
+                    public void onAdShowedFullScreenContent() {
+                        isRewardedAdShownInSession = true;
+                    }
+                });
+                adToShow.show(activity, rewardItem -> {
+                    if (onRewarded != null) onRewarded.run();
+                });
+            } else {
+                Log.d(TAG, "No rewarded ads available for explicit showRewardedAd.");
+                if (onDismissed != null) onDismissed.run();
+            }
         }
-
-        RewardedAd adToShow = rewardedAd;
-        rewardedAd = null;
-
-        adToShow.setFullScreenContentCallback(new FullScreenContentCallback() {
-            @Override
-            public void onAdDismissedFullScreenContent() {
-                Log.d(TAG, "Rewarded ad dismissed.");
-                isRewardedAdShownInSession = true;
-                adTimeManager.setLastAdShownTime(System.currentTimeMillis());
-                if (onDismissed != null) onDismissed.run();
-            }
-
-            @Override
-            public void onAdFailedToShowFullScreenContent(@NonNull com.google.android.gms.ads.AdError adError) {
-                Log.e(TAG, "Rewarded ad failed to show: " + adError.getMessage());
-                isRewardedAdShownInSession = true;
-                if (onDismissed != null) onDismissed.run();
-            }
-
-            @Override
-            public void onAdShowedFullScreenContent() {
-                Log.d(TAG, "Rewarded ad shown.");
-                isRewardedAdShownInSession = true;
-            }
-        });
-
-        adToShow.show(activity, rewardItem -> {
-            Log.d(TAG, "User completed rewarded ad.");
-            if (onRewarded != null) onRewarded.run();
-        });
     }
 
     // =========================================================================
@@ -546,54 +983,5 @@ public class AdsHelper {
 
         adView.setNativeAd(nativeAd);
         adView.setVisibility(View.VISIBLE);
-    }
-
-    // =========================================================================
-    // UNITY ADS
-    // =========================================================================
-
-    public void initUnityAds(Activity activity, String appID) {
-        UnityAds.initialize(activity, appID, false, new IUnityAdsInitializationListener() {
-            @Override
-            public void onInitializationComplete() {}
-
-            @Override
-            public void onInitializationFailed(UnityAds.UnityAdsInitializationError error, String message) {}
-        });
-    }
-
-    public void loadUnityInterstitialAd(Activity activity, String placementId) {
-        UnityAds.load(placementId, new IUnityAdsLoadListener() {
-            @Override
-            public void onUnityAdsAdLoaded(String placementId) {}
-
-            @Override
-            public void onUnityAdsFailedToLoad(String placementId, UnityAds.UnityAdsLoadError error, String message) {}
-        });
-    }
-
-    public void showUnityInterstitialAd(Activity activity, String placementId) {
-        if (adTimeManager.canShowAd()) {
-            try {
-                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            } catch (Exception ignored) {}
-
-            UnityAds.show(activity, placementId, new IUnityAdsShowListener() {
-                @Override
-                public void onUnityAdsShowComplete(String placementId, UnityAds.UnityAdsShowCompletionState state) {
-                    loadUnityInterstitialAd(activity, placementId);
-                    adTimeManager.setLastAdShownTime(System.currentTimeMillis());
-                }
-
-                @Override
-                public void onUnityAdsShowFailure(String placementId, UnityAds.UnityAdsShowError error, String message) {}
-
-                @Override
-                public void onUnityAdsShowStart(String placementId) {}
-
-                @Override
-                public void onUnityAdsShowClick(String placementId) {}
-            });
-        }
     }
 }

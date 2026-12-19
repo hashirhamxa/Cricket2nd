@@ -19,7 +19,14 @@ data class AppEntity(
     val licenseKey: String?,
     val productId: String?,
     val socialMediaLinks: String?,
-    val adsTimeCountDown: Int?
+    val adsTimeCountDown: Int?,
+    val interstitialPlatform: String?,
+    val bannerPlatform: String?,
+    val rewardedInterstitialBetaPlatform: String?,
+    val rewardedPlatform: String?,
+    val nativeAdvancedPlatform: String?,
+    val appOpenPlatform: String?,
+    val appIdPlatform: String?
 )
 
 @Entity(tableName = "ads")
@@ -61,6 +68,7 @@ data class StreamingEntity(
     val showAppPromotionInList: Boolean? = false,
     val appId: Int
 )
+
 @Entity(tableName = "pending_event_sync")
 data class PendingEventSyncEntity(
     @PrimaryKey val eventId: Int,
@@ -73,6 +81,7 @@ data class EventSyncMetaEntity(
     @PrimaryKey val eventId: Int,
     val lastSyncTimestamp: Long
 )
+
 @Entity(tableName = "scores")
 data class ScoreEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,

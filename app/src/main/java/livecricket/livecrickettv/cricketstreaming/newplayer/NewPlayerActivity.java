@@ -17,16 +17,7 @@ public class NewPlayerActivity extends PlayerActivity {
          super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         adsHelper = AdsHelper.getInstance(NewPlayerActivity.this);
-
-        String interID = getIntent().getStringExtra("interstitialAdKey");
-        String rewardedID = getIntent().getStringExtra("rewardedAdKey");
-
-        if (interID != null && !interID.isEmpty()) {
-            adsHelper.preloadAdADMOB_X_Inter(NewPlayerActivity.this, interID);
-        }
-        if (rewardedID != null && !rewardedID.isEmpty()) {
-            adsHelper.preloadRewardedAd(NewPlayerActivity.this, rewardedID);
-        }
+        adsHelper.preloadAdsByPlatform();
     }
 
     @Override

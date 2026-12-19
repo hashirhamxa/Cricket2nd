@@ -146,6 +146,11 @@ interface AppDao {
 
     @Query("SELECT * FROM apps LIMIT 1")
     suspend fun getApp(): AppEntity?
+    @Query("SELECT * FROM apps LIMIT 1")
+    fun getAppSync(): AppEntity?
+
+    @Query("SELECT * FROM ads")
+    fun getAllAdsSync(): List<AdEntity>
     @Query("DELETE FROM links WHERE eventId = :eventId")
     suspend fun deleteLinksForEvent(eventId: Int)
 

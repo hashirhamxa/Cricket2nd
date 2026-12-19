@@ -40,7 +40,14 @@ class AppRepository @Inject constructor(
                     licenseKey = appData.licenseKey,
                     productId = appData.productId,
                     socialMediaLinks = appData.socialMediaLinks?.let { Gson().toJson(it) },
-                    adsTimeCountDown = appData.adsTimeCountDown
+                    adsTimeCountDown = appData.adsTimeCountDown,
+                    interstitialPlatform = appData.interstitialPlatform,
+                    bannerPlatform = appData.bannerPlatform,
+                    rewardedInterstitialBetaPlatform = appData.rewardedInterstitialBetaPlatform,
+                    rewardedPlatform = appData.rewardedPlatform,
+                    nativeAdvancedPlatform = appData.nativeAdvancedPlatform,
+                    appOpenPlatform = appData.appOpenPlatform,
+                    appIdPlatform = appData.appIdPlatform
                 )
 
                 val adEntities = appData.ads?.map { ad ->

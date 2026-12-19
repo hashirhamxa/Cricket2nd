@@ -54,9 +54,12 @@ class TournamentActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.text_category_title).text = category
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener {
-            AdsHelper.getInstance(this@TournamentActivity)
+            if (isFinishing || isDestroyed) return@setOnClickListener
+            AdsHelper.getInstance(applicationContext)
                 .showAd_Mob_X_Inter_With_Time(this@TournamentActivity) {
-                    finish()
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
                 }
         }
         val rvTournaments = findViewById<RecyclerView>(R.id.rv_tournaments)
@@ -106,28 +109,20 @@ class TournamentActivity : AppCompatActivity() {
                 }
             }
 
-            // 2. Preload Interstitial
-            ads.find { it.adPlacement.equals("Interstitial", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@TournamentActivity)
-                        .preloadAdADMOB_X_Inter(this@TournamentActivity, ad.adUnitId)
-                }
-            }
+            // 2. Preload ads
+            AdsHelper.getInstance(this@TournamentActivity)
+                .preloadAdsByPlatform()
 
-            // 3. Preload Rewarded
-            ads.find { it.adPlacement.equals("Rewarded", ignoreCase = true) }?.let { ad ->
-                if (ad.isActive == true && !ad.adUnitId.isNullOrEmpty()) {
-                    AdsHelper.getInstance(this@TournamentActivity)
-                        .preloadRewardedAd(this@TournamentActivity, ad.adUnitId)
-                }
-            }
         }
     }
 
     override fun onBackPressed() {
-        AdsHelper.getInstance(this@TournamentActivity)
+        if (isFinishing || isDestroyed) return
+        AdsHelper.getInstance(applicationContext)
             .showAd_Mob_X_Inter_With_Time(this@TournamentActivity) {
-                super.onBackPressed()
+                if (!isFinishing && !isDestroyed) {
+                    super.onBackPressed()
+                }
             }
     }
 
@@ -144,18 +139,21 @@ class TournamentActivity : AppCompatActivity() {
                     putExtra("IS_HIGHLIGHTS_MODE", isHighlights)
                 }
             }
+
             is TournamentEntity -> {
-              Intent(this, EventActivity::class.java).apply {
+                Intent(this, EventActivity::class.java).apply {
                     putExtra("TOURNAMENT_ID", original.id)
                     putExtra("TOURNAMENT_NAME", original.name)
                     putExtra("TOURNAMENT_THUMB_URL", original.thumbUrl)
                     putExtra("IS_HIGHLIGHTS_MODE", isHighlights)
                 }
             }
+
             else -> null
         }
         if (targetIntent != null) {
-            AdsHelper.getInstance(this@TournamentActivity)
+            if (isFinishing || isDestroyed) return
+            AdsHelper.getInstance(applicationContext)
                 .showAd_Mob_X_Inter_With_Time(this@TournamentActivity) {
                     startActivity(targetIntent)
                 }

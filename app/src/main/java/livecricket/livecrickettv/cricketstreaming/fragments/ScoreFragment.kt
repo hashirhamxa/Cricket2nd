@@ -55,12 +55,18 @@ class ScoreFragment : Fragment() {
                 launch {
                     viewModel.matches.collectLatest { matches ->
                         rvMatches.adapter = MatchesAdapter(matches) { match ->
+                            val act = activity ?: return@MatchesAdapter
+                            if (act.isFinishing || act.isDestroyed) return@MatchesAdapter
+                            val intent = Intent(context, ScoreDetailActivity::class.java)
+                            intent.putExtra("MATCH_ID", match.id)
                             AdsHelper.getInstance(requireContext())
                                 .showAd_Mob_X_Inter_With_Time(requireActivity()) {
-                                    val intent = Intent(context, ScoreDetailActivity::class.java)
-                                    intent.putExtra("MATCH_ID", match.id)
-                                    startActivity(intent)
+                                    if (!isAdded) return@showAd_Mob_X_Inter_With_Time
+                                    val currentAct = activity ?: return@showAd_Mob_X_Inter_With_Time
+                                    if (currentAct.isFinishing || currentAct.isDestroyed) return@showAd_Mob_X_Inter_With_Time
+                                    currentAct.startActivity(intent)
                                 }
+
                         }
                     }
                 }
